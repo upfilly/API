@@ -793,16 +793,91 @@ module.exports = {
    */
   listWhiteLabelPlans: async function (req, res) {
     try {
-      const plans = await SubscriptionPlans.find({
-        category: 'white_label',
-        isDeleted: false
-      }).sort('amount ASC');
+      const masterDb = await multiTenant.getMasterDb();
+      let plans = [];
+
+      if (masterDb) {
+        plans = await masterDb.collection('subscriptionplans')
+          .find({ category: 'white_label', isDeleted: { $ne: true } })
+          .sort({ amount: 1 })
+          .toArray();
+      } else if (typeof SubscriptionPlans !== 'undefined') {
+        plans = await SubscriptionPlans.find({
+          category: 'white_label',
+          isDeleted: false
+        }).sort('amount ASC');
+      }
+
+      const enrichedPlans = await Promise.all(
+        plans.map(plan => enrichWhiteLabelPlan(plan, masterDb, { includeCatalog: false, includeStats: false }))
+      );
 
       return res.status(200).json({
         success: true,
         code: 200,
         message: 'White-Label subscription plans fetched successfully',
-        data: plans
+        data: enrichedPlans
+      });
+    } catch (err) {
+      return res.status(500).json({ success: false, code: 500, message: err.message });
+    }
+  },
+
+  /**
+   * 3a. Plan Details: Get complete white-label plan information including populated features, discount, creator & usage stats
+   * GET /admin/whitelabel/plans/:id (also aliased at GET /admin/whitelabel/plan/:id)
+   */
+  getWhiteLabelPlanDetails: async function (req, res) {
+    try {
+      const planId = req.params.id || req.query.id;
+      if (!planId) {
+        return res.status(400).json({
+          success: false,
+          code: 400,
+          message: 'Plan id is required'
+        });
+      }
+
+      const masterDb = await multiTenant.getMasterDb();
+      let plan = null;
+
+      if (masterDb) {
+        const { ObjectId } = require('mongodb');
+        try {
+          plan = await masterDb.collection('subscriptionplans').findOne({
+            _id: new ObjectId(planId),
+            isDeleted: { $ne: true }
+          });
+        } catch (e) {
+          plan = await masterDb.collection('subscriptionplans').findOne({
+            id: planId,
+            isDeleted: { $ne: true }
+          });
+        }
+      }
+
+      if (!plan && typeof SubscriptionPlans !== 'undefined') {
+        plan = await SubscriptionPlans.findOne({ id: planId, isDeleted: false });
+      }
+
+      if (!plan) {
+        return res.status(404).json({
+          success: false,
+          code: 404,
+          message: 'White-Label plan not found'
+        });
+      }
+
+      const enriched = await enrichWhiteLabelPlan(plan, masterDb, {
+        includeCatalog: true,
+        includeStats: true
+      });
+
+      return res.status(200).json({
+        success: true,
+        code: 200,
+        message: 'White-Label plan details fetched successfully',
+        data: enriched
       });
     } catch (err) {
       return res.status(500).json({ success: false, code: 500, message: err.message });
@@ -1050,4 +1125,215 @@ module.exports = {
     }
   }
 };
+
+/**
+ * Helper: Find a document by string/ObjectId id using masterDb or Waterline fallback
+ */
+async function findMasterDocById(masterDb, collectionName, waterlineModel, docId) {
+  if (!docId) return null;
+  const idStr = String(docId);
+  if (masterDb) {
+    const { ObjectId } = require('mongodb');
+    try {
+      return await masterDb.collection(collectionName).findOne({ _id: new ObjectId(idStr) });
+    } catch (e) {
+      return await masterDb.collection(collectionName).findOne({ id: idStr });
+    }
+  }
+  if (typeof waterlineModel !== 'undefined' && waterlineModel && waterlineModel.findOne) {
+    try {
+      return await waterlineModel.findOne({ id: idStr });
+    } catch (e) {
+      return null;
+    }
+  }
+  return null;
+}
+
+/**
+ * Helper: Enrich a SubscriptionPlans record with full feature details, creator, discount, and usage metrics
+ */
+async function enrichWhiteLabelPlan(plan, masterDb, options = {}) {
+  const { ObjectId } = require('mongodb');
+  const planIdStr = String(plan.id || plan._id || '');
+  const rawFeatures = Array.isArray(plan.features) ? plan.features : [];
+
+  // Collect feature IDs from [{ id, isChecked }] or string entries
+  const featureIdStrings = [];
+  for (const item of rawFeatures) {
+    const fId = (item && typeof item === 'object') ? (item.id || item._id) : item;
+    if (fId && /^[a-fA-F0-9]{24}$/.test(String(fId))) {
+      featureIdStrings.push(String(fId));
+    }
+  }
+
+  // Batch fetch referenced features (plus full white-label catalog when requested)
+  const featureById = new Map();
+  let allWhiteLabelFeatures = [];
+
+  if (masterDb) {
+    if (options.includeCatalog) {
+      allWhiteLabelFeatures = await masterDb.collection('features')
+        .find({ type: 'white_label', isDeleted: { $ne: true } })
+        .sort({ createdAt: 1 })
+        .toArray();
+      for (const f of allWhiteLabelFeatures) {
+        featureById.set(String(f._id || f.id), f);
+      }
+    }
+
+    const missingIds = featureIdStrings.filter(id => !featureById.has(id));
+    if (missingIds.length > 0) {
+      const objectIds = missingIds.map(id => new ObjectId(id));
+      const fetched = await masterDb.collection('features')
+        .find({ _id: { $in: objectIds }, isDeleted: { $ne: true } })
+        .toArray();
+      for (const f of fetched) {
+        featureById.set(String(f._id || f.id), f);
+      }
+    }
+  } else if (typeof Features !== 'undefined') {
+    if (options.includeCatalog) {
+      allWhiteLabelFeatures = await Features.find({ type: 'white_label', isDeleted: false });
+      for (const f of allWhiteLabelFeatures) {
+        featureById.set(String(f.id || f._id), f);
+      }
+    }
+    const missingIds = featureIdStrings.filter(id => !featureById.has(id));
+    if (missingIds.length > 0) {
+      const fetched = await Features.find({ id: { in: missingIds }, isDeleted: false });
+      for (const f of fetched) {
+        featureById.set(String(f.id || f._id), f);
+      }
+    }
+  }
+
+  // Build enriched features and featureDetails arrays while preserving legacy fields
+  const checkedFeatureIds = new Set();
+  const enrichedFeatures = [];
+  const featureDetails = [];
+
+  for (const item of rawFeatures) {
+    if (item && typeof item === 'object') {
+      const fId = item.id || item._id ? String(item.id || item._id) : null;
+      const isChecked = item.isChecked !== undefined ? Boolean(item.isChecked) : true;
+      const doc = fId ? featureById.get(fId) : null;
+      if (fId && isChecked) {
+        checkedFeatureIds.add(fId);
+      }
+      enrichedFeatures.push({
+        ...item,
+        id: fId || item.id,
+        isChecked,
+        name: (doc && doc.name) || item.name || null,
+        type: (doc && doc.type) || item.type || null,
+        status: (doc && doc.status) || item.status || null
+      });
+      if (doc) {
+        featureDetails.push({
+          ...doc,
+          id: String(doc.id || doc._id),
+          isChecked
+        });
+      }
+    } else if (item) {
+      const rawStr = String(item);
+      const doc = featureById.get(rawStr);
+      if (doc) {
+        checkedFeatureIds.add(rawStr);
+        enrichedFeatures.push({
+          id: rawStr,
+          isChecked: true,
+          name: doc.name,
+          type: doc.type,
+          status: doc.status
+        });
+        featureDetails.push({
+          ...doc,
+          id: String(doc.id || doc._id),
+          isChecked: true
+        });
+      } else {
+        enrichedFeatures.push({ name: rawStr, isChecked: true });
+        featureDetails.push({ name: rawStr, isChecked: true });
+      }
+    }
+  }
+
+  const baseResult = {
+    ...plan,
+    id: planIdStr,
+    features: enrichedFeatures,
+    featureDetails
+  };
+
+  if (!options.includeStats && !options.includeCatalog) {
+    return baseResult;
+  }
+
+  // Resolve discount, creator/updater, and usage counts for full details view
+  const [discountDoc, addedByDoc, updatedByDoc] = await Promise.all([
+    findMasterDocById(masterDb, 'discount', typeof Discount !== 'undefined' ? Discount : null, plan.discount_id),
+    findMasterDocById(masterDb, 'users', typeof Users !== 'undefined' ? Users : null, plan.addedBy),
+    findMasterDocById(masterDb, 'users', typeof Users !== 'undefined' ? Users : null, plan.updatedBy)
+  ]);
+
+  let totalTenantsCount = 0;
+  let activeTenantsCount = 0;
+  let totalSubscriptionsCount = 0;
+  let activeSubscriptionsCount = 0;
+
+  if (options.includeStats && planIdStr) {
+    if (masterDb) {
+      const planIdCandidates = [planIdStr];
+      try { planIdCandidates.push(new ObjectId(planIdStr)); } catch (e) {}
+
+      [totalTenantsCount, activeTenantsCount, totalSubscriptionsCount, activeSubscriptionsCount] = await Promise.all([
+        masterDb.collection('tenants').countDocuments({ plan_id: { $in: planIdCandidates }, isDeleted: { $ne: true } }),
+        masterDb.collection('tenants').countDocuments({ plan_id: { $in: planIdCandidates }, status: 'active', isDeleted: { $ne: true } }),
+        masterDb.collection('subscriptions').countDocuments({ subscription_plan_id: { $in: planIdCandidates }, isDeleted: { $ne: true } }),
+        masterDb.collection('subscriptions').countDocuments({ subscription_plan_id: { $in: planIdCandidates }, status: 'active', isDeleted: { $ne: true } })
+      ]);
+    } else {
+      if (typeof Tenants !== 'undefined') {
+        totalTenantsCount = await Tenants.count({ plan_id: planIdStr, isDeleted: false });
+        activeTenantsCount = await Tenants.count({ plan_id: planIdStr, status: 'active', isDeleted: false });
+      }
+      if (typeof Subscriptions !== 'undefined') {
+        totalSubscriptionsCount = await Subscriptions.count({ subscription_plan_id: planIdStr });
+        activeSubscriptionsCount = await Subscriptions.count({ subscription_plan_id: planIdStr, status: 'active' });
+      }
+    }
+  }
+
+  const formatUserSummary = (u) => u ? {
+    id: String(u.id || u._id),
+    fullName: u.fullName || `${u.firstName || ''} ${u.lastName || ''}`.trim(),
+    email: u.email || null
+  } : null;
+
+  return {
+    ...baseResult,
+    discount_name: discountDoc ? discountDoc.name : null,
+    discount_details: discountDoc ? { ...discountDoc, id: String(discountDoc.id || discountDoc._id) } : null,
+    addedBy_name: addedByDoc ? (addedByDoc.fullName || `${addedByDoc.firstName || ''} ${addedByDoc.lastName || ''}`.trim()) : null,
+    addedBy_details: formatUserSummary(addedByDoc),
+    updatedBy_name: updatedByDoc ? (updatedByDoc.fullName || `${updatedByDoc.firstName || ''} ${updatedByDoc.lastName || ''}`.trim()) : null,
+    updatedBy_details: formatUserSummary(updatedByDoc),
+    all_whitelabel_features: allWhiteLabelFeatures.map(f => {
+      const fId = String(f.id || f._id);
+      return {
+        ...f,
+        id: fId,
+        isChecked: checkedFeatureIds.has(fId)
+      };
+    }),
+    usage_stats: {
+      total_tenants_count: totalTenantsCount,
+      active_tenants_count: activeTenantsCount,
+      total_subscriptions_count: totalSubscriptionsCount,
+      active_subscriptions_count: activeSubscriptionsCount
+    }
+  };
+}
 

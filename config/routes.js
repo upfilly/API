@@ -54,6 +54,8 @@ module.exports.routes = {
   "post /admin/whitelabel/tenant/provision": "WhiteLabelAdminController.provisionTenant",
   "put /admin/whitelabel/tenant/:id/complete-call": "WhiteLabelAdminController.completeAssistedCall",
   "get /admin/whitelabel/plans": "WhiteLabelAdminController.listWhiteLabelPlans",
+  "get /admin/whitelabel/plans/:id": "WhiteLabelAdminController.getWhiteLabelPlanDetails",
+  "get /admin/whitelabel/plan/:id": "WhiteLabelAdminController.getWhiteLabelPlanDetails",
   "post /admin/whitelabel/plans": "WhiteLabelAdminController.createWhiteLabelPlan",
   "put /admin/whitelabel/plans/:id": "WhiteLabelAdminController.updateWhiteLabelPlan",
   "get /admin/whitelabel/subscriptions": "WhiteLabelAdminController.listWhiteLabelSubscriptions",

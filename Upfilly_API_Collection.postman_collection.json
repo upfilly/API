@@ -785,6 +785,44 @@
               }
             },
             {
+              "name": "GET /admin/whitelabel/plans/:id (White-Label Plan Details)",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{token}}",
+                    "type": "text"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json",
+                    "type": "text"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/admin/whitelabel/plans/:id",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "admin",
+                    "whitelabel",
+                    "plans",
+                    ":id"
+                  ],
+                  "variable": [
+                    {
+                      "key": "id",
+                      "value": "6a7c1940f61e746858876b51",
+                      "description": "Subscription Plan ID"
+                    }
+                  ]
+                },
+                "description": "Get complete white-label subscription plan details including populated features, featureDetails, full white-label features catalog, discount details, creator info, and tenant/subscription usage stats."
+              }
+            },
+            {
               "name": "POST /admin/whitelabel/plans (Create White-Label Plan)",
               "request": {
                 "method": "POST",
