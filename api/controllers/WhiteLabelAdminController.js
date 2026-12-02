@@ -799,13 +799,13 @@ module.exports = {
       if (masterDb) {
         plans = await masterDb.collection('subscriptionplans')
           .find({ category: 'white_label', isDeleted: { $ne: true } })
-          .sort({ amount: 1 })
+          .sort({ createdAt: -1 })
           .toArray();
       } else if (typeof SubscriptionPlans !== 'undefined') {
         plans = await SubscriptionPlans.find({
           category: 'white_label',
           isDeleted: false
-        }).sort('amount ASC');
+        }).sort('createdAt DESC');
       }
 
       const enrichedPlans = await Promise.all(
