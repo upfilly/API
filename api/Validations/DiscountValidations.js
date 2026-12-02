@@ -4,6 +4,7 @@ const Validate = require('./Validate').validate;
 exports.addDiscount = async (req, res, next) => {
     const schema = Joi.object({
         name: Joi.string().required().lowercase(),
+        platformType: Joi.string().valid('platform', 'whiteLabel').default('platform'),
         discount_type: Joi.string().required().valid('percentage', 'flat'),
         duration: Joi.string().required().valid("once", "repeating", "forever"),
         duration_in_months: Joi.number().when('duration', {
@@ -23,7 +24,7 @@ exports.addDiscount = async (req, res, next) => {
 exports.editDiscount = async (req, res, next) => {
     const schema = Joi.object({
         id: Joi.string().required(),
-        name: Joi.string().required().lowercase()
-    });
+        name: Joi.string().required().lowercase(),
+     });
     return await Validate(schema, req, res);
 }

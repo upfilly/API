@@ -221,6 +221,15 @@ exports.create_coupon = async (options) => {
     if (options.applies_to) {                 // optional,Object    A list of product IDs this coupon applies to
         payload.applies_to = options.applies_to;                        // example applies_to : {products : ["product1", "product2"]}
     }
+    if(options.platformType == 'whiteLabel'){
+        payload.metadata = {
+            platformType: 'whiteLabel'
+        }
+    }else{
+        payload.metadata = {
+            platformType: 'platform'
+        }
+    }
 
     const coupon = await stripe.coupons.create(payload);
     // console.log(coupon, "-----------coupon");

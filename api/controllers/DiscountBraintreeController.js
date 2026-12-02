@@ -87,7 +87,7 @@ exports.getAllDiscount = async (req, res) => {
         let count = req.param('count') || 10;
         let page = req.param('page') || 1;
         let skipNo = (Number(page) - 1) * Number(count);
-        let { search, sortBy, status, isDeleted, plan_type } = req.query;
+        let { search, sortBy, status, isDeleted, plan_type,platformType } = req.query;
 
         if (search) {
             search = Services.Utils.remove_special_char_exept_underscores(search);
@@ -120,6 +120,9 @@ exports.getAllDiscount = async (req, res) => {
         if (plan_type) {
             query.plan_type = plan_type;
         }
+        if(platformType){
+            query.platformType = platformType;
+        }
 
         // console.log(sortquery, "-----------------sortquery");
         let pipeline = [
@@ -139,6 +142,7 @@ exports.getAllDiscount = async (req, res) => {
                 total_amount: '$total_amount',
                 max_redemptions: "$max_redemptions",
                 isDeleted: "$isDeleted",
+                platformType: "$platformType",
                 deletedAt: "$deletedAt",
                 status: "$status",
                 addedBy: "$addedBy",

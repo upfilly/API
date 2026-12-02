@@ -24,6 +24,7 @@ module.exports = {
       isIn: ['active', 'deactive'],
       defaultsTo: 'active'
     },
+    platformType: { type: 'string', isIn: ['platform', 'whiteLabel'] },
     discount_status: { type: "string", isIn: ["pending", "used"], defaultsTo: "pending" },
     updatedBy: { model: 'users' },
     isDeleted: { type: 'Boolean', defaultsTo: false },
