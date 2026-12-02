@@ -974,55 +974,87 @@ module.exports = {
    */
   listWhiteLabelSubscriptions: async function (req, res) {
     try {
-      // Find all white-label plan IDs
-      const wlPlans = await SubscriptionPlans.find({
-        category: 'white_label',
-        isDeleted: false
-      });
-      const planIds = wlPlans.map(p => p.id || p._id);
+      const masterDb = await multiTenant.getMasterDb();
+      const { ObjectId } = require('mongodb');
 
-      if (planIds.length === 0) {
+      const { planMap, planIdCandidates } = await getWhiteLabelPlanLookup(masterDb, ObjectId);
+
+      if (planIdCandidates.length === 0) {
         return res.status(200).json({
           success: true,
           code: 200,
-          data: { total: 0, list: [] }
+          message: 'White-Label subscriptions fetched successfully',
+          data: [],
+          total: 0
         });
       }
 
-      const subscriptions = await Subscriptions.find({
-        subscription_plan_id: { in: planIds }
-      })
-      .populate('user_id')
-      .populate('subscription_plan_id')
-      .sort('createdAt DESC');
+      let rawSubs = [];
+      if (masterDb) {
+        rawSubs = await masterDb.collection('subscriptions')
+          .find({
+            $or: [
+              { subscription_plan_id: { $in: planIdCandidates } },
+              { tenant_id: { $exists: true, $ne: null } }
+            ],
+            isDeleted: { $ne: true }
+          })
+          .sort({ createdAt: -1 })
+          .toArray();
+      } else {
+        const planIds = Array.from(planMap.keys());
+        rawSubs = await Subscriptions.find({
+          subscription_plan_id: { in: planIds }
+        }).sort('createdAt DESC');
+      }
 
-      const formatted = subscriptions.map(s => ({
-        id: s.id,
-        user: s.user_id ? {
-          id: s.user_id.id,
-          name: s.user_id.fullName || s.user_id.firstName,
-          email: s.user_id.email,
-          brand_name: s.user_id.brand_name,
-          sub_domain: s.user_id.sub_domain
-        } : null,
-        plan: s.subscription_plan_id ? {
-          id: s.subscription_plan_id.id,
-          name: s.subscription_plan_id.name,
-          amount: s.subscription_plan_id.amount,
-          interval: s.subscription_plan_id.interval
-        } : null,
-        status: s.status,
-        valid_upto: s.valid_upto,
-        stripe_subscription_id: s.stripe_subscription_id,
-        createdAt: s.createdAt
-      }));
+      const { userMap, tenantMap } = await resolveUsersAndTenants(masterDb, rawSubs, ObjectId);
+
+      const formatted = rawSubs.map(s => {
+        const planDoc = s.subscription_plan_id ? planMap.get(String(s.subscription_plan_id)) : null;
+        const userDoc = s.user_id ? userMap.get(String(s.user_id)) : null;
+        const tenantDoc = s.tenant_id ? tenantMap.get(String(s.tenant_id)) : null;
+
+        return {
+          id: String(s.id || s._id),
+          user: userDoc ? {
+            id: String(userDoc.id || userDoc._id),
+            name: userDoc.fullName || `${userDoc.firstName || ''} ${userDoc.lastName || ''}`.trim() || userDoc.firstName,
+            email: userDoc.email,
+            brand_name: userDoc.brand_name,
+            sub_domain: userDoc.sub_domain
+          } : (tenantDoc ? {
+            id: String(tenantDoc.id || tenantDoc._id),
+            name: tenantDoc.admin_name || `${tenantDoc.first_name || ''} ${tenantDoc.last_name || ''}`.trim(),
+            email: tenantDoc.admin_email,
+            brand_name: tenantDoc.business_name,
+            sub_domain: tenantDoc.subdomain
+          } : null),
+          tenant: tenantDoc ? {
+            id: String(tenantDoc.id || tenantDoc._id),
+            business_name: tenantDoc.business_name,
+            subdomain: tenantDoc.subdomain,
+            admin_email: tenantDoc.admin_email
+          } : null,
+          plan: planDoc ? {
+            id: String(planDoc.id || planDoc._id),
+            name: planDoc.name,
+            amount: planDoc.amount,
+            interval: planDoc.interval
+          } : null,
+          status: s.status,
+          valid_upto: s.valid_upto || null,
+          stripe_subscription_id: s.stripe_subscription_id || null,
+          createdAt: s.createdAt
+        };
+      });
 
       return res.status(200).json({
         success: true,
         code: 200,
         message: 'White-Label subscriptions fetched successfully',
         data: formatted,
-        total : formatted.length  
+        total: formatted.length
       });
     } catch (err) {
       return res.status(500).json({ success: false, code: 500, message: err.message });
@@ -1035,48 +1067,127 @@ module.exports = {
    */
   listWhiteLabelTransactions: async function (req, res) {
     try {
-      const wlPlans = await SubscriptionPlans.find({
-        category: 'white_label',
-        isDeleted: false
-      });
-      const planIds = wlPlans.map(p => p.id || p._id);
+      const masterDb = await multiTenant.getMasterDb();
+      const { ObjectId } = require('mongodb');
+      const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+      const limit = Math.max(1, parseInt(req.query.limit || req.query.count, 10) || 10);
+      const search = (req.query.search || '').toLowerCase().trim();
+      const statusFilter = (req.query.status || '').toLowerCase().trim();
 
-      let query = {};
-      if (planIds.length > 0) {
-        query.subscription_plan_id = { in: planIds };
+      const { planMap, planIdCandidates } = await getWhiteLabelPlanLookup(masterDb, ObjectId);
+
+      let rawTxns = [];
+      if (masterDb) {
+        const orClauses = [];
+        if (planIdCandidates.length > 0) {
+          orClauses.push({ subscription_plan_id: { $in: planIdCandidates } });
+        }
+        orClauses.push({ tenant_id: { $exists: true, $ne: null } });
+
+        rawTxns = await masterDb.collection('transactions')
+          .find({
+            $or: orClauses,
+            isDeleted: { $ne: true }
+          })
+          .sort({ createdAt: -1 })
+          .toArray();
+      } else {
+        const planIds = Array.from(planMap.keys());
+        let query = {};
+        if (planIds.length > 0) {
+          query.subscription_plan_id = { in: planIds };
+        }
+        rawTxns = await Transactions.find(query)
+          .populate('user_id')
+          .populate('subscription_plan_id')
+          .sort('createdAt DESC')
+          .limit(200);
       }
 
-      const transactions = await Transactions.find(query)
-        .populate('user_id')
-        .populate('subscription_plan_id')
-        .sort('createdAt DESC')
-        .limit(100);
+      const { userMap, tenantMap } = await resolveUsersAndTenants(masterDb, rawTxns, ObjectId);
 
-      const formatted = transactions.map(t => ({
-        id: t.id,
-        transaction_id: t.transaction_id || t.stripe_charge_id,
-        amount: t.amount,
-        currency: t.currency || 'USD',
-        status: t.transaction_status,
-        plan: t.subscription_plan_id ? {
-          id: t.subscription_plan_id.id,
-          name: t.subscription_plan_id.name
-        } : null,
-        user: t.user_id ? {
-          id: t.user_id.id,
-          name: t.user_id.fullName || t.user_id.firstName,
-          email: t.user_id.email,
-          brand_name: t.user_id.brand_name
-        } : null,
-        createdAt: t.createdAt
-      }));
+      let formatted = rawTxns.map(t => {
+        const planObj = (t.subscription_plan_id && typeof t.subscription_plan_id === 'object' && t.subscription_plan_id.name)
+          ? t.subscription_plan_id
+          : (t.subscription_plan_id ? planMap.get(String(t.subscription_plan_id)) : null);
+        const userObj = (t.user_id && typeof t.user_id === 'object' && t.user_id.email)
+          ? t.user_id
+          : (t.user_id ? userMap.get(String(t.user_id)) : null);
+        const tenantObj = t.tenant_id ? tenantMap.get(String(t.tenant_id)) : null;
+
+        const normalizedStatus = t.transaction_status || t.status || null;
+        return {
+          id: String(t.id || t._id),
+          transaction_id: t.transaction_id || t.stripe_charge_id || t.stripe_checkout_session_id || null,
+          amount: t.amount,
+          currency: (t.currency || 'USD').toUpperCase(),
+          status: normalizedStatus,
+          transaction_status: normalizedStatus,
+          transaction_type: t.transaction_type || 'buy_subscription',
+          payment_gateway: t.payment_gateway || 'stripe',
+          plan: planObj ? {
+            id: String(planObj.id || planObj._id),
+            name: planObj.name
+          } : null,
+          user: userObj ? {
+            id: String(userObj.id || userObj._id),
+            name: userObj.fullName || `${userObj.firstName || ''} ${userObj.lastName || ''}`.trim() || userObj.firstName,
+            email: userObj.email,
+            brand_name: userObj.brand_name
+          } : (tenantObj ? {
+            id: String(tenantObj.id || tenantObj._id),
+            name: tenantObj.admin_name || `${tenantObj.first_name || ''} ${tenantObj.last_name || ''}`.trim(),
+            email: tenantObj.admin_email,
+            brand_name: tenantObj.business_name
+          } : null),
+          tenant: tenantObj ? {
+            id: String(tenantObj.id || tenantObj._id),
+            business_name: tenantObj.business_name,
+            subdomain: tenantObj.subdomain,
+            admin_email: tenantObj.admin_email
+          } : null,
+          createdAt: t.createdAt
+        };
+      });
+
+      if (statusFilter) {
+        formatted = formatted.filter(item => {
+          const st = (item.status || '').toLowerCase();
+          if (statusFilter === 'successful' || statusFilter === 'succeeded') {
+            return st === 'successful' || st === 'succeeded';
+          }
+          return st === statusFilter;
+        });
+      }
+
+      if (search) {
+        formatted = formatted.filter(item => {
+          const haystack = [
+            item.transaction_id,
+            item.status,
+            item.plan && item.plan.name,
+            item.user && item.user.name,
+            item.user && item.user.email,
+            item.user && item.user.brand_name,
+            item.tenant && item.tenant.business_name,
+            item.tenant && item.tenant.subdomain
+          ].filter(Boolean).join(' ').toLowerCase();
+          return haystack.includes(search);
+        });
+      }
+
+      const total = formatted.length;
+      const start = (page - 1) * limit;
+      const paginated = formatted.slice(start, start + limit);
 
       return res.status(200).json({
         success: true,
         code: 200,
         message: 'White-Label transactions fetched successfully',
-        total: formatted.length,
-        data: formatted
+        total,
+        page,
+        limit,
+        data: paginated
       });
     } catch (err) {
       return res.status(500).json({ success: false, code: 500, message: err.message });
@@ -1335,5 +1446,76 @@ async function enrichWhiteLabelPlan(plan, masterDb, options = {}) {
       active_subscriptions_count: activeSubscriptionsCount
     }
   };
+}
+
+/**
+ * Helper: Fetch all white-label plans into a lookup map and combined [ObjectId, string] query candidates
+ */
+async function getWhiteLabelPlanLookup(masterDb, ObjectId) {
+  let wlPlans = [];
+  if (masterDb) {
+    wlPlans = await masterDb.collection('subscriptionplans')
+      .find({ category: 'white_label', isDeleted: { $ne: true } })
+      .toArray();
+  } else if (typeof SubscriptionPlans !== 'undefined') {
+    wlPlans = await SubscriptionPlans.find({ category: 'white_label', isDeleted: false });
+  }
+
+  const planMap = new Map();
+  const planIdCandidates = [];
+  for (const p of wlPlans) {
+    const idStr = String(p.id || p._id);
+    planMap.set(idStr, p);
+    planIdCandidates.push(idStr);
+    try {
+      planIdCandidates.push(new ObjectId(idStr));
+    } catch (e) {}
+  }
+
+  return { planMap, planIdCandidates };
+}
+
+/**
+ * Helper: Batch resolve users and tenants referenced by subscriptions or transactions
+ */
+async function resolveUsersAndTenants(masterDb, records, ObjectId) {
+  const userMap = new Map();
+  const tenantMap = new Map();
+  if (!masterDb || !Array.isArray(records) || records.length === 0) {
+    return { userMap, tenantMap };
+  }
+
+  const userIds = [];
+  const tenantIds = [];
+  for (const rec of records) {
+    if (rec.user_id && typeof rec.user_id !== 'object') {
+      const uid = String(rec.user_id);
+      if (/^[a-fA-F0-9]{24}$/.test(uid)) userIds.push(new ObjectId(uid));
+    } else if (rec.user_id && rec.user_id._bsontype === 'ObjectID') {
+      userIds.push(rec.user_id);
+    }
+    if (rec.tenant_id) {
+      const tid = String(rec.tenant_id);
+      if (/^[a-fA-F0-9]{24}$/.test(tid)) tenantIds.push(new ObjectId(tid));
+    }
+  }
+
+  const [users, tenants] = await Promise.all([
+    userIds.length > 0
+      ? masterDb.collection('users').find({ _id: { $in: userIds } }).toArray()
+      : Promise.resolve([]),
+    tenantIds.length > 0
+      ? masterDb.collection('tenants').find({ _id: { $in: tenantIds } }).toArray()
+      : Promise.resolve([])
+  ]);
+
+  for (const u of users) {
+    userMap.set(String(u._id || u.id), u);
+  }
+  for (const t of tenants) {
+    tenantMap.set(String(t._id || t.id), t);
+  }
+
+  return { userMap, tenantMap };
 }
 

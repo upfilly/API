@@ -540,31 +540,61 @@ module.exports = {
               await masterDb.collection('tenants').updateOne({ id: tenantId }, { $set: updateData });
             }
 
-            // Record in Subscriptions and Transactions in db_upfilly
+            // Record in Subscriptions and Transactions in db_upfilly (idempotent per checkout session)
             try {
-              await masterDb.collection('subscriptions').insertOne({
-                tenant_id: tenantId,
-                stripe_subscription_id: session.subscription,
-                stripe_customer_id: session.customer,
-                subscription_plan_id: planId,
-                status: 'active',
-                amount: (session.amount_total || 0) / 100,
-                createdAt: new Date(),
-                updatedAt: new Date()
+              const existingTxn = await masterDb.collection('transactions').findOne({
+                stripe_checkout_session_id: session.id
               });
-              await masterDb.collection('transactions').insertOne({
-                tenant_id: tenantId,
-                stripe_customer_id: session.customer,
-                subscription_plan_id: planId,
-                amount: (session.amount_total || 0) / 100,
-                currency: session.currency || 'usd',
-                status: 'succeeded',
-                payment_gateway: 'stripe',
-                stripe_checkout_session_id: session.id,
-                createdAt: new Date(),
-                updatedAt: new Date()
-              });
-            } catch (histErr) {}
+
+              if (!existingTxn) {
+                let planObjId = planId || null;
+                if (planId && /^[a-fA-F0-9]{24}$/.test(String(planId))) {
+                  planObjId = new ObjectId(String(planId));
+                }
+
+                let resolvedUserId = userId || (foundTenant && foundTenant.master_user_id) || null;
+                let userObjId = null;
+                if (resolvedUserId && /^[a-fA-F0-9]{24}$/.test(String(resolvedUserId))) {
+                  userObjId = new ObjectId(String(resolvedUserId));
+                }
+
+                const paidAmount = (session.amount_total || 0) / 100;
+                const now = new Date();
+
+                const subInsert = await masterDb.collection('subscriptions').insertOne({
+                  tenant_id: String(tenantId),
+                  user_id: userObjId,
+                  stripe_subscription_id: session.subscription || null,
+                  stripe_customer_id: session.customer || null,
+                  subscription_plan_id: planObjId,
+                  status: 'active',
+                  amount: paidAmount,
+                  createdAt: now,
+                  updatedAt: now
+                });
+
+                await masterDb.collection('transactions').insertOne({
+                  tenant_id: String(tenantId),
+                  user_id: userObjId,
+                  stripe_customer_id: session.customer || null,
+                  stripe_subscription_id: session.subscription || null,
+                  subscription_plan_id: planObjId,
+                  subscription_id: subInsert.insertedId,
+                  transaction_id: session.payment_intent || session.id,
+                  stripe_checkout_session_id: session.id,
+                  transaction_type: 'buy_subscription',
+                  transaction_status: 'successful',
+                  status: 'succeeded',
+                  amount: paidAmount,
+                  currency: (session.currency || 'usd').toLowerCase(),
+                  payment_gateway: 'stripe',
+                  createdAt: now,
+                  updatedAt: now
+                });
+              }
+            } catch (histErr) {
+              sails.log.warn('PlatformController.stripeWebhook: Could not record subscription/transaction:', histErr.message);
+            }
           }
 
           if (typeof Tenants !== 'undefined') {
