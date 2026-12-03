@@ -799,23 +799,28 @@ module.exports = {
 
       let { device_token } = req.body;
 
+      const allowedSigninRoles = [
+        "brand",
+        "affiliate",
+        "team",
+        "operator",
+        "analyzer",
+        "publisher",
+        "users",
+        "super_user",
+        "staff",
+        "white_lable",
+      ];
+      if (req.tenant) {
+        allowedSigninRoles.push("admin");
+      }
+
       let isUserDeleted = await Users.find({
         where: {
           email: req.body.email.toLowerCase(),
           isDeleted: true,
           role: {
-            in: [
-              "brand",
-              "affiliate",
-              "team",
-              "operator",
-              "analyzer",
-              "publisher",
-              "users",
-              "super_user",
-              "staff",
-              "white_lable",
-            ],
+            in: allowedSigninRoles,
           },
         },
       });
@@ -827,18 +832,7 @@ module.exports = {
           email: req.body.email.toLowerCase(),
           isDeleted: false,
           role: {
-            in: [
-              "brand",
-              "affiliate",
-              "team",
-              "operator",
-              "analyzer",
-              "publisher",
-              "users",
-              "super_user",
-              "staff",
-              "white_lable",
-            ],
+            in: allowedSigninRoles,
           },
         },
       });
@@ -966,28 +960,29 @@ module.exports = {
 
       let permission_query = {};
 
-      if (["affiliate", "brand", "staff", "white_lable"].includes(user.role)) {
+      if (["affiliate", "brand", "staff", "white_lable", "admin"].includes(user.role)) {
         permission_query.role = user.role;
       } else if (
         ["operator", "analyzer", "publisher", "super_user"].includes(user.role)
       ) {
         // console.log(user, "==user");
-        if (user.addedBy.id) {
+        if (user.addedBy && user.addedBy.id) {
           let get_account_manager_detail = await Users.findOne({
             id: user.addedBy.id,
             isDeleted: false,
           });
-          if (get_account_manager_detail.role) {
+          if (get_account_manager_detail && get_account_manager_detail.role) {
             permission_query.role = user.role;
             permission_query.account_manager = get_account_manager_detail.role;
           }
         }
       }
 
-      let get_permission = await Permissions.findOne(permission_query);
-
-      if (get_permission) {
-        user.permission_detail = get_permission;
+      if (Object.keys(permission_query).length > 0) {
+        let get_permission = await Permissions.findOne(permission_query);
+        if (get_permission) {
+          user.permission_detail = get_permission;
+        }
       }
 
       return response.success(
