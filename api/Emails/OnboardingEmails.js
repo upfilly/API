@@ -4,15 +4,17 @@ const Services = require('../services/index');
 const moment = require('moment');
 
 
-exports.whiteLabelStepARegistration = async (options) => {
+exports.whiteLabelRegistrationSuccess = async (options) => {
     const email = options.email;
     const fullName = Services.Utils.title_case(options.fullName || 'there');
     const businessName = options.businessName || '';
     const whitelabelType = options.whitelabelType === 'network' ? 'White-Label Network' : 'White-Label Merchant';
-    const frontUrl = (credentials.FRONT_WEB_URL || 'https://upfilly.com').replace(/\/+$/, '');
-    const resumeUrl = options.sessionToken && options.tenantId
-        ? `${frontUrl}/onboarding/step-b?session_token=${encodeURIComponent(options.sessionToken)}&tenant_id=${encodeURIComponent(options.tenantId)}`
-        : frontUrl;
+    const frontHost = (credentials.FRONT_WEB_URL || '').replace(/^https?:\/\//i, '').split('/')[0].split(':')[0].replace(/^www\./i, '');
+    const baseDomain = process.env.APP_BASE_DOMAIN || frontHost || 'upfilly.com';
+    const portalUrl = options.portalUrl
+        ? String(options.portalUrl).replace(/\/+$/, '')
+        : (options.subdomain ? `https://${options.subdomain}.${baseDomain}` : `https://${baseDomain}`);
+    const loginUrl = options.loginUrl || `${portalUrl}/login`;
 
     const message = `
     <body style="font-family: sans-serif;">
@@ -26,16 +28,17 @@ exports.whiteLabelStepARegistration = async (options) => {
                     <div>
                         <img src="${credentials.BACK_WEB_URL}/images/upfilly.png" style="width:115px; height: 40px; object-fit: contain;">
                         <h1 style="margin-bottom: 0px; margin-top: 10px; font-size: 18px;"><span style="font-weight: 400;color:#373737;">Hi </span>${fullName},</h1>
-                        <p style="margin-top: 0px; font-size: 14px; color:#373737; margin-bottom: 0;">Your ${whitelabelType} account has been registered!</p>
+                        <p style="margin-top: 0px; font-size: 14px; color:#373737; margin-bottom: 0;">Your ${whitelabelType} portal is ready!</p>
                     </div>
                 </div>
             </div>
-            <div style="max-width: 360px; margin: auto; padding-bottom: 2rem;">
+            <div style="max-width: 380px; margin: auto; padding-bottom: 2rem;">
                 <img src="${credentials.BACK_WEB_URL}/images/Daco.png" style="width: 60px;margin-top: 2rem;">
                 ${businessName ? `<p style="color:#373737;font-size:14px;margin:12px 0 4px;"><strong>Organization:</strong> ${businessName}</p>` : ''}
-                <p style="margin-bottom: 20px;color: #747474;font-size: 13px;line-height: 18px;">Step 1 is complete. Use the button below to continue completing your white-label setup.</p>
+                <p style="color:#373737;font-size:13px;margin:4px 0 12px;"><strong>Portal Login URL:</strong> <a href="${loginUrl}" style="color:#2396F0;">${loginUrl}</a></p>
+                <p style="margin-bottom: 20px;color: #747474;font-size: 13px;line-height: 18px;">Your white-label account has been registered and provisioned. Click below to log in to your new subdomain portal.</p>
                 <div style="margin-bottom: 2rem;">
-                    <a style="background: #2396F0;text-decoration: none;border-radius: 20px;color: #fff;padding: 10px 24px;font-size: 14px;display: inline-block;" href="${resumeUrl}">Continue Onboarding</a>
+                    <a style="background: #2396F0;text-decoration: none;border-radius: 20px;color: #fff;padding: 10px 24px;font-size: 14px;display: inline-block;" href="${loginUrl}">Login to Your Portal</a>
                 </div>
                 <p style="color: #626262;font-size: 11px;margin-bottom: 0px;">Copyright © ${new Date().getFullYear()}</p>
             </div>
@@ -43,7 +46,7 @@ exports.whiteLabelStepARegistration = async (options) => {
     </div>
     </body>`;
 
-    await SmtpController.sendEmail(email, 'White-Label Account Created - Continue Onboarding', message);
+    await SmtpController.sendEmail(email, 'White-Label Account Created - Login to Your Portal', message);
 };
 
 exports.brandVerifyLink = async (options) => {

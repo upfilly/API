@@ -108,8 +108,10 @@ module.exports = {
       const resolvedFullName = tenant.admin_name || `${resolvedFirstName} ${resolvedLastName}`.trim();
 
       if (!existingUser && adminEmail) {
-        const rawPassword = options.password || 'Upfilly@2026!';
-        const hashedPassword = bcrypt.hashSync(rawPassword, bcrypt.genSaltSync(10));
+        const hashedPassword = options.hashedPassword
+          || (options.password ? bcrypt.hashSync(options.password, bcrypt.genSaltSync(10)) : null)
+          || tenant.draft_password
+          || bcrypt.hashSync('Upfilly@2026!', bcrypt.genSaltSync(10));
 
         await tenantDb.collection('users').insertOne({
           firstName: resolvedFirstName,

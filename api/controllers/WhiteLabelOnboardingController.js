@@ -259,19 +259,6 @@ module.exports = {
         }
       }
 
-      try {
-        await Emails.OnboardingEmails.whiteLabelStepARegistration({
-          email: cleanEmail,
-          fullName: tenantPayload.admin_name,
-          businessName: tenantPayload.business_name,
-          whitelabelType: selectedType,
-          sessionToken: sessionToken,
-          tenantId: tenantId
-        });
-      } catch (emailErr) {
-        sails.log.warn('WhiteLabelOnboardingController.onboardingStepA: Registration email failed:', emailErr.message);
-      }
-
       return res.status(200).json({
         success: true,
         code: 200,
@@ -583,9 +570,10 @@ module.exports = {
       tenant = Object.assign({}, tenant, updateData);
 
       // 2. Automated Database Provisioning on the Dedicated Cluster (209.46.122.17)
-      const rawPassword = password || tenant.draft_password_raw || 'Upfilly@2026!';
+      const rawPassword = password || tenant.draft_password_raw || null;
       const provisionResult = await tenantProvision.provisionTenantDatabase(tenant, {
-        password: rawPassword
+        password: rawPassword,
+        hashedPassword: !rawPassword ? tenant.draft_password : null
       });
 
       // 3. Save Stripe BYOK Credentials inside the Dedicated Tenant's Database Settings
@@ -613,8 +601,25 @@ module.exports = {
         }
       }
 
-      const baseDomain = process.env.APP_BASE_DOMAIN || 'upfilly.com';
+      const localCfg = require('../../config/local');
+      const frontHost = (localCfg.FRONT_WEB_URL || '').replace(/^https?:\/\//i, '').split('/')[0].split(':')[0].replace(/^www\./i, '');
+      const baseDomain = process.env.APP_BASE_DOMAIN || frontHost || 'upfilly.com';
       const portalUrl = `https://${tenant.subdomain}.${baseDomain}`;
+      const loginUrl = `${portalUrl}/login`;
+
+      try {
+        await Emails.OnboardingEmails.whiteLabelRegistrationSuccess({
+          email: tenant.admin_email,
+          fullName: tenant.admin_name,
+          businessName: tenant.business_name,
+          whitelabelType: tenant.whitelabel_type,
+          subdomain: tenant.subdomain,
+          portalUrl: portalUrl,
+          loginUrl: loginUrl
+        });
+      } catch (emailErr) {
+        sails.log.warn('WhiteLabelOnboardingController.onboardingStepD: Registration email failed:', emailErr.message);
+      }
 
       // Branching next step logic according to spec
       const isNetwork = tenant.whitelabel_type === 'network';
