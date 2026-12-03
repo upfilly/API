@@ -156,7 +156,11 @@ module.exports = {
       let query = { isDeleted: { $ne: true } };
 
       if (statusFilter) {
-        query.status = statusFilter;
+        if(statusFilter === 'deactive'){
+          query.status ='suspended'
+        }else{
+          query.status = statusFilter;
+        }
       }
       if (planStatusFilter) {
         query.plan_status = planStatusFilter;
