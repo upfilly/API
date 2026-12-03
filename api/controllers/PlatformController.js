@@ -508,12 +508,11 @@ module.exports = {
           : (session.customer_email ? session.customer_email.toLowerCase().trim() : null);
 
         const masterDb = await multiTenant.getMasterDb();
+        let foundTenant = null;
 
         // If tenantId was not directly in metadata, try finding by userId or customerEmail
         if (!tenantId && masterDb) {
-          let foundTenant = null;
           if (userId) {
-            const { ObjectId } = require('mongodb');
             try { foundTenant = await masterDb.collection('tenants').findOne({ master_user_id: String(userId) }); } catch(e) {}
           }
           if (!foundTenant && customerEmail) {
@@ -521,6 +520,12 @@ module.exports = {
           }
           if (foundTenant) {
             tenantId = String(foundTenant._id || foundTenant.id);
+          }
+        } else if (tenantId && !userId && masterDb) {
+          const { ObjectId } = require('mongodb');
+          try { foundTenant = await masterDb.collection('tenants').findOne({ _id: new ObjectId(String(tenantId)) }); } catch(e) {}
+          if (!foundTenant) {
+            foundTenant = await masterDb.collection('tenants').findOne({ id: String(tenantId) });
           }
         }
 
