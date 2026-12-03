@@ -25,6 +25,7 @@ exports.editDiscount = async (req, res, next) => {
     const schema = Joi.object({
         id: Joi.string().required(),
         name: Joi.string().required().lowercase(),
+        platformType: Joi.string().optional(),
      });
     return await Validate(schema, req, res);
 }
