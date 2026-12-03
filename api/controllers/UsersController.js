@@ -2753,19 +2753,20 @@ module.exports = {
   userDetail: async (req, res, next) => {
     try {
       let id = req.param("id");
+      if (!id) {
+        throw constants.user.INVALID_ID;
+      }
 
       let listOfOtherUsers = [];
       let get_user = await Users.findOne({ id: id })
         .populate("activeUser")
         .populate("plan_id");
-      // console.log(get_user.addedBy,'=====')
 
-        let addedByData =  await Users.findOne({ id: get_user.addedBy })
-        get_user.addedByDetail = addedByData
-        // console.log("get_user.addedByDetail",get_user.addedByDetail)
-      // console.log(addedBy11111,'=====')
-      // return
       if (get_user) {
+        if (get_user.addedBy) {
+          let addedByData = await Users.findOne({ id: get_user.addedBy });
+          get_user.addedByDetail = addedByData;
+        }
         // console.log(get_user.role);
         if (get_user.role === "brand" || get_user.role === "white_lable" || get_user.role === "affiliate") {
           let active_user = get_user;
@@ -2962,18 +2963,21 @@ module.exports = {
         }
 
         if (get_user.role != "admin") {
-          let get_permission = await Permissions.findOne(permission_query);
-
-          if (get_permission) {
-            get_user.permission_detail = get_permission;
+          if (Object.keys(permission_query).length > 0) {
+            let get_permission = await Permissions.findOne(permission_query);
+            if (get_permission) {
+              get_user.permission_detail = get_permission;
+            }
           }
         } else {
           delete get_user.listOfOtherUsers;
         }
-        if (get_user.role === "admin") {
+        if (get_user.role === "admin" && !req.tenant) {
           let balance = await Services.StripeServices.retrieve_balance();
-          get_user.stripe_account_balance = balance.available[0].amount;
-          get_user.pending_balance = balance.pending[0].amount;
+          if (balance && balance.available && balance.available[0] && balance.pending && balance.pending[0]) {
+            get_user.stripe_account_balance = balance.available[0].amount;
+            get_user.pending_balance = balance.pending[0].amount;
+          }
         }
 
         if (get_user.role === "brand" || get_user.role === "white_lable") {
@@ -3206,18 +3210,21 @@ module.exports = {
         }
 
         if (get_user.role != "admin") {
-          let get_permission = await Permissions.findOne(permission_query);
-
-          if (get_permission) {
-            get_user.permission_detail = get_permission;
+          if (Object.keys(permission_query).length > 0) {
+            let get_permission = await Permissions.findOne(permission_query);
+            if (get_permission) {
+              get_user.permission_detail = get_permission;
+            }
           }
         } else {
           delete get_user.listOfOtherUsers;
         }
-        if (get_user.role === "admin") {
+        if (get_user.role === "admin" && !req.tenant) {
           let balance = await Services.StripeServices.retrieve_balance();
-          get_user.stripe_account_balance = balance.available[0].amount;
-          get_user.pending_balance = balance.pending[0].amount;
+          if (balance && balance.available && balance.available[0] && balance.pending && balance.pending[0]) {
+            get_user.stripe_account_balance = balance.available[0].amount;
+            get_user.pending_balance = balance.pending[0].amount;
+          }
         }
 
         if (get_user.role === "brand" || get_user.role === "white_lable") {
@@ -4141,10 +4148,11 @@ module.exports = {
         }
       }
 
-      let get_permission = await Permissions.findOne(permission_query);
-
-      if (get_permission) {
-        update_user.permission_detail = get_permission;
+      if (Object.keys(permission_query).length > 0) {
+        let get_permission = await Permissions.findOne(permission_query);
+        if (get_permission) {
+          update_user.permission_detail = get_permission;
+        }
       }
 
       return response.success(
