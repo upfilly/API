@@ -10,12 +10,22 @@ const response = require('../services/Response');
 const Validations = require("../Validations/index");
 const Services = require('../services/index');
 const Emails = require('../Emails/index');
+const multiTenant = require('../utils/multiTenant');
+const tenantProvision = require('../services/tenantProvision.service');
 
 
 exports.getSettings = async (req, res) => {
     try {
 
         let get_settings = await Settings.findOne({ isDeleted: false });
+        if (!get_settings && req.tenant) {
+            const masterDb = await multiTenant.getMasterDb();
+            const masterSettings = masterDb
+                ? await masterDb.collection('settings').findOne({ isDeleted: { $ne: true } })
+                : null;
+            const defaultSettings = tenantProvision.buildDefaultTenantSettings(req.tenant, masterSettings);
+            get_settings = await Settings.create(defaultSettings).fetch();
+        }
         if (get_settings) {
             return response.success(get_settings, constants.SETTINGS.FETCHED, req, res);
         }

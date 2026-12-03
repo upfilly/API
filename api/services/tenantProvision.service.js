@@ -29,7 +29,40 @@ function logError(...args) {
   }
 }
 
+function buildDefaultTenantSettings(tenant, masterSettings) {
+  const base = masterSettings || {};
+  const businessName = (tenant && (tenant.business_name || tenant.trading_name || tenant.legal_company_name)) || base.company_name || 'Upfilly';
+  const contactEmail = (tenant && (tenant.admin_email || tenant.billing_email)) || base.company_email || '';
+  const supportEmail = (tenant && (tenant.billing_email || tenant.admin_email)) || base.support_email || contactEmail;
+  const siteName = (tenant && tenant.brand_name) || businessName;
+  const year = new Date().getFullYear();
+
+  return {
+    logo: (tenant && tenant.logo_url) || base.logo || '',
+    fav_icon: (tenant && tenant.favicon_url) || base.fav_icon || '',
+    website_email: contactEmail || base.website_email || '',
+    company_name: businessName,
+    company_email: contactEmail,
+    company_address: (tenant && tenant.registered_address && tenant.registered_address.line1) || base.company_address || '',
+    company_country_code: (tenant && tenant.registered_address && tenant.registered_address.country_code) || base.company_country_code || 'US',
+    company_dial_code: base.company_dial_code || '+1',
+    company_mobile_no: (tenant && tenant.phone) || base.company_mobile_no || '',
+    support_email: supportEmail,
+    sales_tax: typeof base.sales_tax === 'number' ? base.sales_tax : 0,
+    brand_fee: typeof base.brand_fee === 'number' ? base.brand_fee : 0,
+    earning_fee: typeof base.earning_fee === 'number' ? base.earning_fee : 0,
+    site_name: siteName,
+    meta_title: siteName,
+    meta_description: base.meta_description || `${siteName} Affiliate Portal`,
+    google_api_key: base.google_api_key || '',
+    copy_right: `${siteName} © Copyright ${year}`,
+    isDeleted: false
+  };
+}
+
 module.exports = {
+  buildDefaultTenantSettings,
+
   /**
    * Provision dedicated MongoDB database for a tenant business
    * @param {Object} tenant - Tenant master record from Tenants collection
@@ -125,6 +158,20 @@ module.exports = {
         logInfo(`tenantProvision: Configured payment_gateway settings in '${dbName}'`);
       }
 
+      // 2c. Seed default site/branding settings document (isDeleted: false) if missing
+      const existingSiteSettings = await tenantDb.collection('settings').findOne({ isDeleted: false });
+      const masterDbForSettings = await multiTenant.getMasterDb();
+      if (!existingSiteSettings) {
+        const masterSettings = masterDbForSettings
+          ? await masterDbForSettings.collection('settings').findOne({ isDeleted: { $ne: true } })
+          : null;
+        const defaultSettings = buildDefaultTenantSettings(tenant, masterSettings);
+        defaultSettings.createdAt = new Date();
+        defaultSettings.updatedAt = new Date();
+        await tenantDb.collection('settings').insertOne(defaultSettings);
+        logInfo(`tenantProvision: Seeded default site settings in '${dbName}'`);
+      }
+
       // 3. Seed default Email Templates for the tenant
       const templateCount = await tenantDb.collection('emailtemplate').countDocuments();
       if (templateCount === 0) {
@@ -205,7 +252,7 @@ module.exports = {
       }
 
       // 5. Update Master Tenant record with db_name and provisioned timestamp
-      const masterDb = await multiTenant.getMasterDb();
+      const masterDb = masterDbForSettings || await multiTenant.getMasterDb();
       if (masterDb) {
         const { ObjectId } = require('mongodb');
         try {

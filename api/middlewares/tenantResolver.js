@@ -71,12 +71,21 @@ module.exports = async function tenantResolver(req, res, next) {
 
     // Support explicit tenant header or query param (for Mobile Apps, Postman, or local testing)
     const explicitSubdomain = req.headers['x-tenant-subdomain'] || req.query.subdomain;
+    const explicitDomain = req.headers['x-tenant-domain'];
     if (explicitSubdomain && (hostInfo.kind === 'root' || hostInfo.kind === 'platform-admin')) {
       hostInfo = {
         kind: 'tenant',
         subdomain: String(explicitSubdomain).toLowerCase().trim(),
         host: rawHost
       };
+    } else if (explicitDomain && (hostInfo.kind === 'root' || hostInfo.kind === 'platform-admin')) {
+      const domainStr = String(explicitDomain).toLowerCase().trim();
+      const parsedExplicit = domainStr.includes('.')
+        ? tenantHost.parseTenantHost(domainStr)
+        : { kind: 'tenant', subdomain: domainStr, host: rawHost };
+      if (parsedExplicit.kind === 'tenant' || parsedExplicit.kind === 'custom_domain') {
+        hostInfo = parsedExplicit;
+      }
     }
   }
 

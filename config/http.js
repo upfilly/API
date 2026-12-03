@@ -42,7 +42,7 @@ module.exports.http = {
       if (requestedHeaders) {
         res.setHeader('Access-Control-Allow-Headers', requestedHeaders);
       } else {
-        res.setHeader('Access-Control-Allow-Headers', 'Origin, X-Requested-With, Content-Type, Accept, Authorization, access-control-allow-origin, Access-Control-Allow-Credentials, authorization, x-tenant-subdomain, x-tenant-id, subdomain, token, x-access-token, Cache-Control, Pragma, sentry-trace, baggage, *');
+        res.setHeader('Access-Control-Allow-Headers', 'Origin, X-Requested-With, Content-Type, Accept, Authorization, access-control-allow-origin, Access-Control-Allow-Credentials, authorization, x-tenant-subdomain, x-tenant-domain, x-tenant-id, subdomain, token, x-access-token, Cache-Control, Pragma, sentry-trace, baggage, *');
       }
 
       res.setHeader('Access-Control-Expose-Headers', '*');
