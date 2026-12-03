@@ -39,6 +39,10 @@ module.exports = {
       type: 'string',
       allowNull: true
     },
+    draft_password: {
+      type: 'string',
+      allowNull: true
+    },
 
     // Step A: Account / Identity Fields
     first_name: {

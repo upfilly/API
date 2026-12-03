@@ -603,7 +603,7 @@ module.exports = {
 
       const localCfg = require('../../config/local');
       const frontHost = (localCfg.FRONT_WEB_URL || '').replace(/^https?:\/\//i, '').split('/')[0].split(':')[0].replace(/^www\./i, '');
-      const baseDomain = process.env.APP_BASE_DOMAIN || frontHost || 'upfilly.com';
+      const baseDomain = frontHost || process.env.APP_BASE_DOMAIN || 'upfilly.com';
       const portalUrl = `https://${tenant.subdomain}.${baseDomain}`;
       const loginUrl = `${portalUrl}/login`;
 

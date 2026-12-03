@@ -10,7 +10,7 @@ exports.whiteLabelRegistrationSuccess = async (options) => {
     const businessName = options.businessName || '';
     const whitelabelType = options.whitelabelType === 'network' ? 'White-Label Network' : 'White-Label Merchant';
     const frontHost = (credentials.FRONT_WEB_URL || '').replace(/^https?:\/\//i, '').split('/')[0].split(':')[0].replace(/^www\./i, '');
-    const baseDomain = process.env.APP_BASE_DOMAIN || frontHost || 'upfilly.com';
+    const baseDomain = frontHost || process.env.APP_BASE_DOMAIN || 'upfilly.com';
     const portalUrl = options.portalUrl
         ? String(options.portalUrl).replace(/\/+$/, '')
         : (options.subdomain ? `https://${options.subdomain}.${baseDomain}` : `https://${baseDomain}`);
@@ -38,7 +38,7 @@ exports.whiteLabelRegistrationSuccess = async (options) => {
                 <p style="color:#373737;font-size:13px;margin:4px 0 12px;"><strong>Portal Login URL:</strong> <a href="${loginUrl}" style="color:#2396F0;">${loginUrl}</a></p>
                 <p style="margin-bottom: 20px;color: #747474;font-size: 13px;line-height: 18px;">Your white-label account has been registered and provisioned. Click below to log in to your new subdomain portal.</p>
                 <div style="margin-bottom: 2rem;">
-                    <a style="background: #2396F0;text-decoration: none;border-radius: 20px;color: #fff;padding: 10px 24px;font-size: 14px;display: inline-block;" href="${loginUrl}">Login to Your Portal</a>
+                    <a style="background: #2396F0;text-decoration: none;border-radius: 20px;color: #fff;padding: 10px 24px;font-size: 14px;display: inline-block;" href="${loginUrl}">Dashboard</a>
                 </div>
                 <p style="color: #626262;font-size: 11px;margin-bottom: 0px;">Copyright © ${new Date().getFullYear()}</p>
             </div>
