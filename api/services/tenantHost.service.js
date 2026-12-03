@@ -7,12 +7,83 @@
  *                 - Builds white-label portal URLs
  */
 
-const PLATFORM_BASE_DOMAIN = process.env.APP_BASE_DOMAIN || 'upfilly.com';
+let localConfig = {};
+try {
+  localConfig = require('../../config/local');
+} catch (e) {
+  localConfig = {};
+}
+
 const RESERVED_SUBDOMAINS = new Set([
   'admin', 'api', 'app', 'www', 'mail', 'smtp', 'ftp', 'status', 'support',
   'help', 'docs', 'blog', 'cdn', 'static', 'track', 'click', 'dashboard',
-  'login', 'billing', 'upfilly', 'master', 'root', 'dev', 'staging'
+  'login', 'billing', 'upfilly', 'upfillyapi', 'upfillyadmin', 'master', 'root', 'dev', 'staging'
 ]);
+
+function extractHostname(value) {
+  if (!value) return '';
+  return String(value)
+    .trim()
+    .replace(/^https?:\/\//i, '')
+    .split('/')[0]
+    .split(':')[0]
+    .toLowerCase()
+    .trim();
+}
+
+function splitCsvHosts(value) {
+  if (!value) return [];
+  return String(value).split(',').map(extractHostname).filter(Boolean);
+}
+
+function isLocalOrIp(host) {
+  return host === 'localhost' || host === '127.0.0.1' || /^(\d{1,3}\.){3}\d{1,3}$/.test(host);
+}
+
+/**
+ * Resolve configured platform domains & hosts dynamically from env, sails.config, and config/local.js
+ * so staging/custom platform hosts (e.g. BACK_WEB_URL, ADMIN_WEB_URL, FRONT_WEB_URL) are not
+ * misclassified as unregistered tenant custom domains.
+ */
+function getPlatformHostConfig() {
+  const sailsCfg = (typeof sails !== 'undefined' && sails.config) ? sails.config : {};
+  const primaryBase = extractHostname(process.env.APP_BASE_DOMAIN || sailsCfg.APP_BASE_DOMAIN || localConfig.APP_BASE_DOMAIN) || 'upfilly.com';
+
+  const baseDomains = new Set([primaryBase, 'upfilly.com']);
+  const rootHosts = new Set(splitCsvHosts(process.env.PLATFORM_ROOT_HOSTS || sailsCfg.PLATFORM_ROOT_HOSTS || localConfig.PLATFORM_ROOT_HOSTS));
+  const adminHosts = new Set(splitCsvHosts(process.env.PLATFORM_ADMIN_HOSTS || sailsCfg.PLATFORM_ADMIN_HOSTS || localConfig.PLATFORM_ADMIN_HOSTS));
+
+  const frontHost = extractHostname(process.env.FRONT_WEB_URL || sailsCfg.FRONT_WEB_URL || localConfig.FRONT_WEB_URL);
+  if (frontHost && !isLocalOrIp(frontHost)) {
+    const normalizedFront = frontHost.startsWith('www.') ? frontHost.slice(4) : frontHost;
+    rootHosts.add(frontHost);
+    if (normalizedFront) {
+      rootHosts.add(normalizedFront);
+      baseDomains.add(normalizedFront);
+    }
+  }
+
+  for (const base of baseDomains) {
+    rootHosts.add(base);
+    rootHosts.add(`www.${base}`);
+    adminHosts.add(`admin.${base}`);
+    adminHosts.add(`api.${base}`);
+  }
+
+  const configuredAdminUrls = [
+    process.env.BACK_WEB_URL || sailsCfg.BACK_WEB_URL || localConfig.BACK_WEB_URL,
+    process.env.ADMIN_WEB_URL || sailsCfg.ADMIN_WEB_URL || localConfig.ADMIN_WEB_URL,
+    process.env.CHAT_WEB_URL || sailsCfg.CHAT_WEB_URL || localConfig.CHAT_WEB_URL
+  ];
+  for (const url of configuredAdminUrls) {
+    const host = extractHostname(url);
+    if (host && !isLocalOrIp(host)) {
+      adminHosts.add(host);
+    }
+  }
+
+  return { primaryBase, baseDomains, rootHosts, adminHosts };
+}
 
 module.exports = {
   /**
@@ -25,45 +96,48 @@ module.exports = {
       return { kind: 'root', host: '' };
     }
 
-    // Strip port if present
-    const host = String(rawHost).split(':')[0].toLowerCase().trim();
+    const host = extractHostname(rawHost);
 
     // Check localhost, IP, or standard local dev hostnames
-    if (host === 'localhost' || host === '127.0.0.1' || /^(\d{1,3}\.){3}\d{1,3}$/.test(host)) {
+    if (isLocalOrIp(host)) {
       return { kind: 'root', host, isDev: true };
     }
 
-    // Exact match on base domain
-    if (host === PLATFORM_BASE_DOMAIN || host === `www.${PLATFORM_BASE_DOMAIN}`) {
-      return { kind: 'root', host };
-    }
+    const { baseDomains, rootHosts, adminHosts } = getPlatformHostConfig();
 
     // Platform admin or API root hostnames
-    if (host === `admin.${PLATFORM_BASE_DOMAIN}` || host === `api.${PLATFORM_BASE_DOMAIN}`) {
+    if (adminHosts.has(host)) {
       return { kind: 'platform-admin', host };
     }
 
-    // Check if host is a subdomain of the platform base domain
-    const baseSuffix = `.${PLATFORM_BASE_DOMAIN}`;
-    if (host.endsWith(baseSuffix)) {
-      const sub = host.slice(0, -baseSuffix.length).toLowerCase().trim();
-
-      // Check for nested subdomains (e.g. foo.bar.upfilly.com -> take leftmost)
-      const parts = sub.split('.');
-      const candidateSub = parts[parts.length - 1];
-
-      if (RESERVED_SUBDOMAINS.has(candidateSub)) {
-        return { kind: 'platform-admin', host, subdomain: candidateSub };
-      }
-
-      return {
-        kind: 'tenant',
-        subdomain: candidateSub,
-        host
-      };
+    // Exact match on platform root / frontend hostnames
+    if (rootHosts.has(host)) {
+      return { kind: 'root', host };
     }
 
-    // If host doesn't end with PLATFORM_BASE_DOMAIN, it is a custom white-label domain
+    // Check if host is a subdomain of any configured platform base domain
+    for (const baseDomain of baseDomains) {
+      const baseSuffix = `.${baseDomain}`;
+      if (host.endsWith(baseSuffix)) {
+        const sub = host.slice(0, -baseSuffix.length).toLowerCase().trim();
+
+        // Check for nested subdomains (e.g. foo.bar.upfilly.com -> take rightmost segment before baseDomain)
+        const parts = sub.split('.');
+        const candidateSub = parts[parts.length - 1];
+
+        if (RESERVED_SUBDOMAINS.has(candidateSub)) {
+          return { kind: 'platform-admin', host, subdomain: candidateSub };
+        }
+
+        return {
+          kind: 'tenant',
+          subdomain: candidateSub,
+          host
+        };
+      }
+    }
+
+    // If host doesn't match any platform host or base domain, it is a custom white-label domain
     return {
       kind: 'custom_domain',
       customDomain: host,
@@ -83,13 +157,14 @@ module.exports = {
    * Construct full tenant portal URL
    */
   buildPortalUrl: function (tenant, path = '') {
-    if (!tenant) return `https://${PLATFORM_BASE_DOMAIN}`;
+    const { primaryBase } = getPlatformHostConfig();
+    if (!tenant) return `https://${primaryBase}`;
     const cleanPath = path.startsWith('/') ? path : `/${path}`;
 
     if (tenant.custom_domain && tenant.cname_status === 'verified') {
       return `https://${tenant.custom_domain}${cleanPath}`;
     }
-    return `https://${tenant.subdomain}.${PLATFORM_BASE_DOMAIN}${cleanPath}`;
+    return `https://${tenant.subdomain}.${primaryBase}${cleanPath}`;
   }
 };
 
