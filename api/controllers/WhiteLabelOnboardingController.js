@@ -16,6 +16,7 @@ const multiTenant = require('../utils/multiTenant');
 const tenantHost = require('../services/tenantHost.service');
 const tenantProvision = require('../services/tenantProvision.service');
 const CommonServices = require('../services/CommonServices');
+const Emails = require('../Emails/index');
 
 module.exports = {
   /**
@@ -256,6 +257,19 @@ module.exports = {
           const created = await Tenants.create(tenantPayload).fetch();
           tenantId = created.id;
         }
+      }
+
+      try {
+        await Emails.OnboardingEmails.whiteLabelStepARegistration({
+          email: cleanEmail,
+          fullName: tenantPayload.admin_name,
+          businessName: tenantPayload.business_name,
+          whitelabelType: selectedType,
+          sessionToken: sessionToken,
+          tenantId: tenantId
+        });
+      } catch (emailErr) {
+        sails.log.warn('WhiteLabelOnboardingController.onboardingStepA: Registration email failed:', emailErr.message);
       }
 
       return res.status(200).json({

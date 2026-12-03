@@ -4,6 +4,48 @@ const Services = require('../services/index');
 const moment = require('moment');
 
 
+exports.whiteLabelStepARegistration = async (options) => {
+    const email = options.email;
+    const fullName = Services.Utils.title_case(options.fullName || 'there');
+    const businessName = options.businessName || '';
+    const whitelabelType = options.whitelabelType === 'network' ? 'White-Label Network' : 'White-Label Merchant';
+    const frontUrl = (credentials.FRONT_WEB_URL || 'https://upfilly.com').replace(/\/+$/, '');
+    const resumeUrl = options.sessionToken && options.tenantId
+        ? `${frontUrl}/onboarding/step-b?session_token=${encodeURIComponent(options.sessionToken)}&tenant_id=${encodeURIComponent(options.tenantId)}`
+        : frontUrl;
+
+    const message = `
+    <body style="font-family: sans-serif;">
+    <div style="width:600px;margin: auto;margin-top: 2rem;box-shadow: 0px 0px 20px -15px #000;position: relative;">
+        <div style="text-align: center;">
+            <div style="background: url('${credentials.BACK_WEB_URL}/images/banner.png'); background-size: 100% !important;width: 100% !important; height: 260px;">
+            </div>
+            <div style="margin-top:-190px !important;">
+                <div style="width: 225px; height: 225px; box-shadow: 10px 4px 3px 0px #0000000d; padding: 1rem;
+                text-align: center; display: -webkit-flex; border: 5px solid #00BAFF; background: #fff; margin: auto; border-radius: 50%; display: flex; justify-content: center;align-items: center;">
+                    <div>
+                        <img src="${credentials.BACK_WEB_URL}/images/upfilly.png" style="width:115px; height: 40px; object-fit: contain;">
+                        <h1 style="margin-bottom: 0px; margin-top: 10px; font-size: 18px;"><span style="font-weight: 400;color:#373737;">Hi </span>${fullName},</h1>
+                        <p style="margin-top: 0px; font-size: 14px; color:#373737; margin-bottom: 0;">Your ${whitelabelType} account has been registered!</p>
+                    </div>
+                </div>
+            </div>
+            <div style="max-width: 360px; margin: auto; padding-bottom: 2rem;">
+                <img src="${credentials.BACK_WEB_URL}/images/Daco.png" style="width: 60px;margin-top: 2rem;">
+                ${businessName ? `<p style="color:#373737;font-size:14px;margin:12px 0 4px;"><strong>Organization:</strong> ${businessName}</p>` : ''}
+                <p style="margin-bottom: 20px;color: #747474;font-size: 13px;line-height: 18px;">Step 1 is complete. Use the button below to continue completing your white-label setup.</p>
+                <div style="margin-bottom: 2rem;">
+                    <a style="background: #2396F0;text-decoration: none;border-radius: 20px;color: #fff;padding: 10px 24px;font-size: 14px;display: inline-block;" href="${resumeUrl}">Continue Onboarding</a>
+                </div>
+                <p style="color: #626262;font-size: 11px;margin-bottom: 0px;">Copyright © ${new Date().getFullYear()}</p>
+            </div>
+        </div>
+    </div>
+    </body>`;
+
+    await SmtpController.sendEmail(email, 'White-Label Account Created - Continue Onboarding', message);
+};
+
 exports.brandVerifyLink = async (options) => {
     let email = options.email
     let get_user = await Users.findOne({ id: options.id })
