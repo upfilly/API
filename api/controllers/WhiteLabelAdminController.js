@@ -1075,8 +1075,10 @@ module.exports = {
       const { ObjectId } = require('mongodb');
       const page = Math.max(1, parseInt(req.query.page, 10) || 1);
       const limit = Math.max(1, parseInt(req.query.limit || req.query.count, 10) || 10);
-      const search = (req.query.search || '').toLowerCase().trim();
+      const search = (req.query.search || req.query.q || req.query.keyword || '').toLowerCase().trim();
       const statusFilter = (req.query.status || '').toLowerCase().trim();
+      const transactionStatusFilter = (req.query.transaction_status || '').toLowerCase().trim();
+      const transactionTypeFilter = (req.query.transaction_type || '').toLowerCase().trim();
 
       const { planMap, planIdCandidates } = await getWhiteLabelPlanLookup(masterDb, ObjectId);
 
@@ -1154,28 +1156,62 @@ module.exports = {
         };
       });
 
-      if (statusFilter) {
-        formatted = formatted.filter(item => {
-          const st = (item.status || '').toLowerCase();
-          if (statusFilter === 'successful' || statusFilter === 'succeeded') {
-            return st === 'successful' || st === 'succeeded';
-          }
-          return st === statusFilter;
-        });
+      const knownPaymentStatuses = new Set([
+        'successful', 'succeeded', 'paid', 'pending', 'failed', 'unpaid', 'refunded', 'cancelled', 'canceled'
+      ]);
+      const matchesPaymentStatus = (actual, expected) => {
+        const st = (actual || '').toLowerCase();
+        if (expected === 'successful' || expected === 'succeeded') {
+          return st === 'successful' || st === 'succeeded';
+        }
+        if (expected === 'cancelled' || expected === 'canceled') {
+          return st === 'cancelled' || st === 'canceled';
+        }
+        return st === expected;
+      };
+
+      if (transactionTypeFilter && transactionTypeFilter !== 'all') {
+        formatted = formatted.filter(item =>
+          (item.transaction_type || '').toLowerCase() === transactionTypeFilter
+        );
+      }
+
+      if (transactionStatusFilter && transactionStatusFilter !== 'all') {
+        formatted = formatted.filter(item =>
+          matchesPaymentStatus(item.status, transactionStatusFilter)
+        );
+      }
+
+      if (statusFilter && statusFilter !== 'all') {
+        if (knownPaymentStatuses.has(statusFilter)) {
+          formatted = formatted.filter(item => matchesPaymentStatus(item.status, statusFilter));
+        } else {
+          // Support UI dropdowns passing transaction_type (e.g. "buy_subscription") in `status`
+          formatted = formatted.filter(item =>
+            (item.transaction_type || '').toLowerCase() === statusFilter ||
+            (item.status || '').toLowerCase() === statusFilter
+          );
+        }
       }
 
       if (search) {
         formatted = formatted.filter(item => {
           const haystack = [
+            item.id,
             item.transaction_id,
+            item.amount !== undefined && item.amount !== null ? String(item.amount) : null,
+            item.currency,
             item.status,
+            item.transaction_type,
+            item.payment_gateway,
             item.plan && item.plan.name,
             item.user && item.user.name,
             item.user && item.user.email,
             item.user && item.user.brand_name,
             item.tenant && item.tenant.business_name,
-            item.tenant && item.tenant.subdomain
-          ].filter(Boolean).join(' ').toLowerCase();
+            item.tenant && item.tenant.subdomain,
+            item.tenant && item.tenant.admin_email
+          ].filter(val => val !== null && val !== undefined && val !== '').join(' ').toLowerCase();
           return haystack.includes(search);
         });
       }

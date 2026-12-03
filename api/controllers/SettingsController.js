@@ -15,8 +15,8 @@ const Emails = require('../Emails/index');
 exports.getSettings = async (req, res) => {
     try {
 
-        let get_settings = await Settings.findOne({ isDeleted: false });
-
+        let get_settings = await Settings.findOne({ isDeleted: true });
+console.log(get_settings)
         if (get_settings) {
             return response.success(get_settings, constants.SETTINGS.FETCHED, req, res);
         }
