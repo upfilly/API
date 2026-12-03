@@ -11,6 +11,7 @@ const response = require("../services/Response")
 const constants = require('../../config/constants').constants;
 const Validations = require("../Validations/index");
 const Services = require('../services/index');
+const multiTenant = require('../utils/multiTenant');
 
 module.exports = {
 
@@ -142,35 +143,36 @@ module.exports = {
         });
     },
 
-    sendEmail: ((to, subject, message, brandName, next) => {
-        Smtp.find({}).then(smtp => {
-            console.log(smtp, '==========smtp');
-            if (smtp.length > 0) {
-                let port = Number(smtp[0].port) || 587;
-                let transport = nodemailer.createTransport(smtpTransport({
-                    host: smtp[0].host,
-                    port: port,
-                    secure: port === 465,
-                    debug: true,
-                    auth: {
-                        user: smtp[0].user ? smtp[0].user.trim() : smtp[0].user,
-                        pass: smtp[0].pass ? smtp[0].pass.replace(/\s+/g, '') : smtp[0].pass
-                    },
-                    tls: {
-                        rejectUnauthorized: false
-                    }
-                }));
-                transport.sendMail({
-                    from: `${brandName || "Upfilly"} ${'<' + smtp[0].user + '>'}`,
-                    to: to,
-                    subject: subject,
-                    html: message
-                }, function (err, info) {
-                    console.log('err', err, info);
-                });
+    sendEmail: async (to, subject, message, brandName, next) => {
+        try {
+            const smtpConfig = await Services.Smtp.getSmtpConfig();
+            if (!smtpConfig) {
+                console.warn('SmtpController.sendEmail: No SMTP configuration found');
+                if (typeof next === 'function') next(new Error('No SMTP configuration found'));
+                return;
             }
-        });
-    })
+            const activeTenant = multiTenant.getActiveTenant();
+            const senderName = brandName || (activeTenant && activeTenant.business_name) || 'Upfilly';
+            const fromUser = smtpConfig.user ? smtpConfig.user.trim() : '';
+            const transport = Services.Smtp.createTransporter(smtpConfig);
+            transport.sendMail({
+                from: `${senderName} <${fromUser}>`,
+                to: to,
+                subject: subject,
+                html: message
+            }, function (err, info) {
+                if (err) {
+                    console.error('SmtpController.sendEmail error:', err);
+                } else {
+                    console.log('SmtpController.sendEmail sent:', info && info.response);
+                }
+                if (typeof next === 'function') next(err, info);
+            });
+        } catch (err) {
+            console.error('SmtpController.sendEmail exception:', err);
+            if (typeof next === 'function') next(err);
+        }
+    }
 
 
 
