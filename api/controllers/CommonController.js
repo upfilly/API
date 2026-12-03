@@ -412,6 +412,7 @@ module.exports = {
       var modelName = req.param("model");
       var Model = sails.models[modelName];
       var itemId = req.param("id");
+      var itemName = modelName.charAt(0).toUpperCase() + modelName.slice(1);
 
       let query = {};
       query.id = itemId;
@@ -452,7 +453,7 @@ module.exports = {
                 return res.json({
                   success: true,
                   code: 200,
-                  message: "Record deleted successfully.",
+                  message: itemName+" deleted successfully.",
                 });
               }
             }
