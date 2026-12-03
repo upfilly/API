@@ -20,6 +20,12 @@ const TENANT_AGNOSTIC_PATH_PREFIXES = [
   '/health',
   '/favicon.ico',
   '/assets/',
+  '/images/',
+  '/documents/',
+  '/uploads/',
+  '/styles/',
+  '/js/',
+  '/fonts/',
   '/homepage'
 ];
 
@@ -59,13 +65,23 @@ module.exports = async function tenantResolver(req, res, next) {
 
   // If host is API root / platform root / dev host, check Origin/Referer (from SPA frontends) or custom tenant header
   if (hostInfo.kind === 'root' || hostInfo.kind === 'platform-admin') {
-    const originHeader = req.headers.origin || req.headers.referer || '';
+    const originHeader = req.headers.origin || '';
+    const refererHeader = req.headers.referer || '';
     if (originHeader) {
       const originHost = originHeader.replace(/^https?:\/\//, '').split('/')[0];
       const originInfo = tenantHost.parseTenantHost(originHost);
       if (originInfo.kind === 'tenant' || originInfo.kind === 'custom_domain') {
         hostInfo = originInfo;
         rawHost = originHost;
+      }
+    } else if (refererHeader) {
+      // Only honor Referer fallback for known platform tenant subdomains, so external referers
+      // (e.g. yopmail.com, mail.google.com) are never misread as unregistered custom domains.
+      const refererHost = refererHeader.replace(/^https?:\/\//, '').split('/')[0];
+      const refererInfo = tenantHost.parseTenantHost(refererHost);
+      if (refererInfo.kind === 'tenant') {
+        hostInfo = refererInfo;
+        rawHost = refererHost;
       }
     }
 
