@@ -798,6 +798,15 @@ module.exports = {
   listWhiteLabelPlans: async function (req, res) {
     try {
       const masterDb = await multiTenant.getMasterDb();
+      const search = (req.query.search || req.query.q || req.query.keyword || '').toLowerCase().trim();
+      const rawStatus = (req.query.status || req.query.account_status || '').toLowerCase().trim();
+      const statusFilter = rawStatus === 'all' ? '' : rawStatus;
+      const rawPlanType = (req.query.plan_type || '').toLowerCase().trim();
+      const planTypeFilter = rawPlanType === 'all' ? '' : rawPlanType;
+      const rawWlType = (req.query.whitelabelType || req.query.whitelabel_type || '').toLowerCase().trim();
+      const wlTypeFilter = rawWlType === 'all' ? '' : rawWlType;
+      const sortBy = typeof req.query.sortBy === 'string' ? req.query.sortBy.trim() : '';
+
       let plans = [];
 
       if (masterDb) {
@@ -812,15 +821,87 @@ module.exports = {
         }).sort('createdAt DESC');
       }
 
-      const enrichedPlans = await Promise.all(
+      if (statusFilter) {
+        plans = plans.filter(plan => {
+          const st = (plan.status || '').toLowerCase().trim();
+          if (statusFilter === 'inactive' || statusFilter === 'deactive') {
+            return st === 'inactive' || st === 'deactive';
+          }
+          return st === statusFilter;
+        });
+      }
+
+      if (planTypeFilter) {
+        plans = plans.filter(plan => (plan.plan_type || '').toLowerCase().trim() === planTypeFilter);
+      }
+
+      if (wlTypeFilter) {
+        plans = plans.filter(plan => {
+          const wt = (plan.whitelabelType || plan.whitelabel_type || 'merchant').toLowerCase().trim();
+          return wt === wlTypeFilter;
+        });
+      }
+
+      let enrichedPlans = await Promise.all(
         plans.map(plan => enrichWhiteLabelPlan(plan, masterDb, { includeCatalog: false, includeStats: false }))
       );
+
+      if (search) {
+        enrichedPlans = enrichedPlans.filter(plan => {
+          const featureNames = Array.isArray(plan.features)
+            ? plan.features.map(f => (f && f.name) ? f.name : (typeof f === 'string' ? f : '')).filter(Boolean)
+            : [];
+          const haystack = [
+            plan.id,
+            plan.name,
+            plan.status,
+            plan.plan_type,
+            plan.payment_type,
+            plan.whitelabelType || plan.whitelabel_type,
+            plan.currency,
+            plan.interval,
+            plan.amount !== undefined && plan.amount !== null ? String(plan.amount) : null,
+            ...featureNames
+          ].filter(val => val !== null && val !== undefined && val !== '').join(' ').toLowerCase();
+          return haystack.includes(search);
+        });
+      }
+
+      if (sortBy) {
+        const [fieldRaw, orderRaw] = sortBy.split(/\s+/);
+        const field = fieldRaw || 'createdAt';
+        const dir = (orderRaw || 'desc').toLowerCase() === 'asc' ? 1 : -1;
+        enrichedPlans.sort((a, b) => {
+          const av = a[field];
+          const bv = b[field];
+          if (av === bv) return 0;
+          if (av === undefined || av === null) return 1;
+          if (bv === undefined || bv === null) return -1;
+          if (av instanceof Date && bv instanceof Date) return (av.getTime() - bv.getTime()) * dir;
+          if (typeof av === 'number' && typeof bv === 'number') return (av - bv) * dir;
+          return String(av).localeCompare(String(bv)) * dir;
+        });
+      }
+
+      const total = enrichedPlans.length;
+      const hasPagination = req.query.page !== undefined || req.query.limit !== undefined || req.query.count !== undefined;
+      let resultData = enrichedPlans;
+      let page = 1;
+      let limit = total;
+      if (hasPagination) {
+        page = Math.max(1, parseInt(req.query.page, 10) || 1);
+        limit = Math.max(1, parseInt(req.query.limit || req.query.count, 10) || 10);
+        const start = (page - 1) * limit;
+        resultData = enrichedPlans.slice(start, start + limit);
+      }
 
       return res.status(200).json({
         success: true,
         code: 200,
         message: 'White-Label subscription plans fetched successfully',
-        data: enrichedPlans
+        total,
+        ...(hasPagination ? { page, limit } : {}),
+        data: resultData
       });
     } catch (err) {
       return res.status(500).json({ success: false, code: 500, message: err.message });
@@ -1214,6 +1295,61 @@ module.exports = {
           ].filter(val => val !== null && val !== undefined && val !== '').join(' ').toLowerCase();
           return haystack.includes(search);
         });
+      }
+
+      const exportToXls = (req.query.export_to_xls || '').toLowerCase().trim();
+      if (exportToXls === 'yes' || exportToXls === 'true') {
+        if (formatted.length === 0) {
+          return res.status(400).json({
+            success: false,
+            code: 400,
+            message: 'No data found to export'
+          });
+        }
+
+        const excel = require('exceljs');
+        const workbook = new excel.Workbook();
+        const worksheet = workbook.addWorksheet('Transactions');
+        worksheet.columns = [
+          { header: 'S.No', key: 'serial_number', width: 10 },
+          { header: 'Client Name', key: 'client_name', width: 28 },
+          { header: 'Email', key: 'email', width: 30 },
+          { header: 'Subdomain', key: 'subdomain', width: 20 },
+          { header: 'Subscription Plan', key: 'plan_name', width: 24 },
+          { header: 'Transaction Type', key: 'transaction_type', width: 20 },
+          { header: 'Amount', key: 'amount', width: 12 },
+          { header: 'Currency', key: 'currency', width: 12 },
+          { header: 'Transaction ID', key: 'transaction_id', width: 38 },
+          { header: 'Transaction Status', key: 'transaction_status', width: 20 },
+          { header: 'Created At', key: 'createdAt', width: 24 }
+        ];
+
+        formatted.forEach((item, index) => {
+          worksheet.addRow({
+            serial_number: index + 1,
+            client_name: (item.user && item.user.name) || (item.tenant && item.tenant.business_name) || '',
+            email: (item.user && item.user.email) || (item.tenant && item.tenant.admin_email) || '',
+            subdomain: (item.tenant && item.tenant.subdomain) || '',
+            plan_name: (item.plan && item.plan.name) || '',
+            transaction_type: item.transaction_type || '',
+            amount: item.amount !== undefined && item.amount !== null ? `$${item.amount}` : '',
+            currency: item.currency || 'USD',
+            transaction_id: item.transaction_id || '',
+            transaction_status: item.transaction_status || item.status || '',
+            createdAt: item.createdAt ? new Date(item.createdAt).toISOString() : ''
+          });
+        });
+
+        const buffer = await workbook.xlsx.writeBuffer();
+        res.setHeader(
+          'Content-Type',
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        );
+        res.setHeader(
+          'Content-Disposition',
+          'attachment; filename=transactions.xlsx'
+        );
+        return res.status(200).end(buffer);
       }
 
       const total = formatted.length;

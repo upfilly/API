@@ -669,22 +669,19 @@ exports.firstPromoterDataListing = async (req, res) => {
       {
         $addFields: {
           sub_id_objectId: {
-            $cond: {
-              if: { $ne: ["$sub_id", null] },
-              then: { $toObjectId: "$sub_id" },
-              else: null
+            $convert: {
+              input: "$sub_id",
+              to: "objectId",
+              onError: null,
+              onNull: null
             }
           },
           firstPromoterId_objectId: {
-            $cond: {
-              if: {
-                $and: [
-                  { $ne: ["$firstPromoterId", null] },
-                  { $ne: ["$firstPromoterId", ""] }
-                ]
-              },
-              then: { $toObjectId: "$firstPromoterId" },
-              else: null
+            $convert: {
+              input: "$firstPromoterId",
+              to: "objectId",
+              onError: null,
+              onNull: null
             }
           }
         }
