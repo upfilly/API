@@ -88,7 +88,7 @@ module.exports = {
         });
       }
 
-      const baseDomain = process.env.APP_BASE_DOMAIN || 'upfilly.com';
+      const baseDomain = tenantHost.getPrimaryBaseDomain();
       return res.status(200).json({
         success: true,
         code: 200,
@@ -445,7 +445,7 @@ module.exports = {
         return res.status(409).json({ success: false, code: 409, message: `The subdomain '${cleanSlug}' is already claimed by another organization.` });
       }
 
-      const baseDomain = process.env.APP_BASE_DOMAIN || 'upfilly.com';
+      const baseDomain = tenantHost.getPrimaryBaseDomain();
       const dedicatedDbName = multiTenant.buildTenantDbName(cleanSlug);
       const cnameTarget = `cname.${baseDomain}`;
 
@@ -634,9 +634,7 @@ module.exports = {
         }
       }
 
-      const localCfg = require('../../config/local');
-      const frontHost = (localCfg.FRONT_WEB_URL || '').replace(/^https?:\/\//i, '').split('/')[0].split(':')[0].replace(/^www\./i, '');
-      const baseDomain = frontHost || process.env.APP_BASE_DOMAIN || 'upfilly.com';
+      const baseDomain = tenantHost.getPrimaryBaseDomain();
       const portalUrl = `https://${tenant.subdomain}.${baseDomain}`;
       const loginUrl = `${portalUrl}/login`;
 
@@ -818,7 +816,7 @@ module.exports = {
         return res.status(400).json({ success: false, code: 400, message: 'No tracking domain or custom domain configured for this tenant.' });
       }
 
-      const expectedTarget = tenant.cname_target || `cname.${process.env.APP_BASE_DOMAIN || 'upfilly.com'}`;
+      const expectedTarget = tenant.cname_target || `cname.${tenantHost.getPrimaryBaseDomain()}`;
 
       let resolvedRecords = [];
       let isVerified = false;

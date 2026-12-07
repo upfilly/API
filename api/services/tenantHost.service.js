@@ -47,15 +47,18 @@ function isLocalOrIp(host) {
  */
 function getPlatformHostConfig() {
   const sailsCfg = (typeof sails !== 'undefined' && sails.config) ? sails.config : {};
-  const primaryBase = extractHostname(process.env.APP_BASE_DOMAIN || sailsCfg.APP_BASE_DOMAIN || localConfig.APP_BASE_DOMAIN) || 'upfilly.com';
+  const frontHost = extractHostname(process.env.FRONT_WEB_URL || sailsCfg.FRONT_WEB_URL || localConfig.FRONT_WEB_URL);
+  const normalizedFront = (frontHost && !isLocalOrIp(frontHost))
+    ? (frontHost.startsWith('www.') ? frontHost.slice(4) : frontHost)
+    : '';
+  const configuredBase = extractHostname(sailsCfg.APP_BASE_DOMAIN || localConfig.APP_BASE_DOMAIN);
+  const primaryBase = configuredBase || normalizedFront || extractHostname(process.env.APP_BASE_DOMAIN) || 'upfilly.com';
 
   const baseDomains = new Set([primaryBase, 'upfilly.com']);
   const rootHosts = new Set(splitCsvHosts(process.env.PLATFORM_ROOT_HOSTS || sailsCfg.PLATFORM_ROOT_HOSTS || localConfig.PLATFORM_ROOT_HOSTS));
   const adminHosts = new Set(splitCsvHosts(process.env.PLATFORM_ADMIN_HOSTS || sailsCfg.PLATFORM_ADMIN_HOSTS || localConfig.PLATFORM_ADMIN_HOSTS));
 
-  const frontHost = extractHostname(process.env.FRONT_WEB_URL || sailsCfg.FRONT_WEB_URL || localConfig.FRONT_WEB_URL);
   if (frontHost && !isLocalOrIp(frontHost)) {
-    const normalizedFront = frontHost.startsWith('www.') ? frontHost.slice(4) : frontHost;
     rootHosts.add(frontHost);
     if (normalizedFront) {
       rootHosts.add(normalizedFront);
@@ -151,6 +154,13 @@ module.exports = {
   isReservedSubdomain: function (subdomain) {
     if (!subdomain) return true;
     return RESERVED_SUBDOMAINS.has(String(subdomain).toLowerCase().trim());
+  },
+
+  /**
+   * Return the active primary platform base domain (e.g. from FRONT_WEB_URL or APP_BASE_DOMAIN)
+   */
+  getPrimaryBaseDomain: function () {
+    return getPlatformHostConfig().primaryBase;
   },
 
   /**

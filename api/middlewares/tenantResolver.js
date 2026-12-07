@@ -194,7 +194,7 @@ module.exports = async function tenantResolver(req, res, next) {
         code: 402,
         message: 'Subscription plan is inactive. Please complete your subscription plan payment to unlock platform features.',
         plan_status: planStatus,
-        checkout_url: `https://${process.env.APP_BASE_DOMAIN || 'upfilly.com'}/billing/checkout?tenant_id=${tenant.id || tenant._id}`
+        checkout_url: `https://${tenantHost.getPrimaryBaseDomain()}/billing/checkout?tenant_id=${tenant.id || tenant._id}`
       });
     }
   }

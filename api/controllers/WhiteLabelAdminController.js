@@ -105,7 +105,7 @@ module.exports = {
               id: t.id || t._id,
               business_name: t.business_name,
               subdomain: t.subdomain,
-              domain: `${t.subdomain}.${process.env.APP_BASE_DOMAIN || 'upfilly.com'}`,
+              domain: `${t.subdomain}.${tenantHost.getPrimaryBaseDomain()}`,
               admin_email: t.admin_email,
               plan_status: t.plan_status,
               status: t.status,
@@ -201,7 +201,7 @@ module.exports = {
           id: t.id || t._id,
           business_name: t.business_name,
           subdomain: t.subdomain,
-          portal_url: `https://${t.subdomain}.${process.env.APP_BASE_DOMAIN || 'upfilly.com'}`,
+          portal_url: `https://${t.subdomain}.${tenantHost.getPrimaryBaseDomain()}`,
           custom_domain: t.custom_domain || null,
           cname_status: t.cname_status || 'pending',
           admin_email: t.admin_email || t.email,
@@ -295,7 +295,7 @@ module.exports = {
       }
 
       const tenantIdStr = String(tenant.id || tenant._id);
-      const portalUrl = `https://${tenant.subdomain}.${process.env.APP_BASE_DOMAIN || 'upfilly.com'}`;
+      const portalUrl = `https://${tenant.subdomain}.${tenantHost.getPrimaryBaseDomain()}`;
 
       const fName = tenant.first_name || tenant.firstName || (tenantAdminUser && tenantAdminUser.firstName) || '';
       const lName = tenant.last_name || tenant.lastName || (tenantAdminUser && tenantAdminUser.lastName) || '';
@@ -626,7 +626,7 @@ module.exports = {
         ...(updatedTenant || tenant),
         ...updatePayload,
         id: tenantId,
-        portal_url: `https://${(updatedTenant || tenant).subdomain}.${process.env.APP_BASE_DOMAIN || 'upfilly.com'}`
+        portal_url: `https://${(updatedTenant || tenant).subdomain}.${tenantHost.getPrimaryBaseDomain()}`
       };
 
       return res.status(200).json({

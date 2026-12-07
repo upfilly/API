@@ -187,7 +187,7 @@ module.exports = {
 
       // 5. Register subdomain in DomainMappings
       const mappingDoc = {
-        hostname: `${cleanSubdomain}.${process.env.APP_BASE_DOMAIN || 'upfilly.com'}`,
+        hostname: `${cleanSubdomain}.${tenantHost.getPrimaryBaseDomain()}`,
         subdomain: cleanSubdomain,
         tenant_id: newTenant ? (newTenant.id || newTenant._id) : null,
         type: 'subdomain',
@@ -210,7 +210,7 @@ module.exports = {
           tenant_id: newTenant.id,
           business_name: newTenant.business_name,
           subdomain: newTenant.subdomain,
-          domain: `${newTenant.subdomain}.${process.env.APP_BASE_DOMAIN || 'upfilly.com'}`,
+          domain: `${newTenant.subdomain}.${tenantHost.getPrimaryBaseDomain()}`,
           dedicated_database: newTenant.db_name,
           plan_status: newTenant.plan_status,
           paymentMethodType: resolvedPaymentMethodType
@@ -382,7 +382,7 @@ module.exports = {
         }
       }
 
-      const baseDomain = process.env.APP_BASE_DOMAIN || 'upfilly.com';
+      const baseDomain = tenantHost.getPrimaryBaseDomain();
       const redirectSuccess = success_url || `https://${tenant.subdomain || 'app'}.${baseDomain}/dashboard?payment=success`;
       const redirectCancel = cancel_url || `https://${tenant.subdomain || 'app'}.${baseDomain}/billing?payment=canceled`;
 
@@ -743,8 +743,8 @@ module.exports = {
         message: 'Custom domain registered. Please configure your DNS settings.',
         data: {
           custom_domain: cleanDomain,
-          cname_target: `cname.${process.env.APP_BASE_DOMAIN || 'upfilly.com'}`,
-          instruction: `Add a CNAME record in your DNS provider pointing '${cleanDomain}' to 'cname.${process.env.APP_BASE_DOMAIN || 'upfilly.com'}'`
+          cname_target: `cname.${tenantHost.getPrimaryBaseDomain()}`,
+          instruction: `Add a CNAME record in your DNS provider pointing '${cleanDomain}' to 'cname.${tenantHost.getPrimaryBaseDomain()}'`
         }
       });
     } catch (err) {

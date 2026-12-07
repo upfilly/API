@@ -2,6 +2,7 @@ const SmtpController = require('../controllers/SmtpController');
 const credentials = require('../../config/local');
 const Services = require('../services/index');
 const moment = require('moment');
+const tenantHost = require('../services/tenantHost.service');
 
 
 exports.whiteLabelRegistrationSuccess = async (options) => {
@@ -9,8 +10,7 @@ exports.whiteLabelRegistrationSuccess = async (options) => {
     const fullName = Services.Utils.title_case(options.fullName || 'there');
     const businessName = options.businessName || '';
     const whitelabelType = options.whitelabelType === 'network' ? 'White-Label Network' : 'White-Label Merchant';
-    const frontHost = (credentials.FRONT_WEB_URL || '').replace(/^https?:\/\//i, '').split('/')[0].split(':')[0].replace(/^www\./i, '');
-    const baseDomain = frontHost || process.env.APP_BASE_DOMAIN || 'upfilly.com';
+    const baseDomain = tenantHost.getPrimaryBaseDomain();
     const portalUrl = options.portalUrl
         ? String(options.portalUrl).replace(/\/+$/, '')
         : (options.subdomain ? `https://${options.subdomain}.${baseDomain}` : `https://${baseDomain}`);
