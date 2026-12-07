@@ -126,6 +126,7 @@ module.exports = {
           status: 'active',
           terms_and_conditions: true,
           sub_domain: tenant.subdomain,
+          paymentMethodType: options.paymentMethodType !== undefined ? options.paymentMethodType : (tenant.paymentMethodType || null),
           createdAt: new Date(),
           updatedAt: new Date(),
           isDeleted: false

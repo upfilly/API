@@ -24,6 +24,10 @@ module.exports = {
       isIn: ['merchant', 'network'],
       defaultsTo: 'merchant'
     },
+    paymentMethodType: {
+      type: 'string',
+      allowNull: true
+    },
 
     // 4-Step Resumable Onboarding Progress State
     onboarding_step: {

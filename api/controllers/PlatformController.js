@@ -27,7 +27,9 @@ module.exports = {
         admin_name,
         password,
         currency,
-        company_phone
+        company_phone,
+        paymentMethodType,
+        payment_method_type
       } = req.body;
 
       // 1. Validation
@@ -124,6 +126,10 @@ module.exports = {
       // 4. Create Master Tenant Record in Master DB (upfilly_master)
       const dbName = multiTenant.buildTenantDbName(cleanSubdomain);
       const masterDb = await multiTenant.getMasterDb();
+      const rawPaymentMethodType = paymentMethodType !== undefined ? paymentMethodType : payment_method_type;
+      const resolvedPaymentMethodType = rawPaymentMethodType !== undefined && rawPaymentMethodType !== null
+        ? (String(rawPaymentMethodType).trim() || null)
+        : null;
 
       let newTenant;
       if (typeof Tenants !== 'undefined' && Tenants.create) {
@@ -133,6 +139,7 @@ module.exports = {
           admin_email: admin_email.toLowerCase().trim(),
           admin_name: admin_name || business_name,
           db_name: dbName,
+          paymentMethodType: resolvedPaymentMethodType,
           plan_status: 'pending_payment',
           status: 'active',
           branding: {
@@ -151,6 +158,7 @@ module.exports = {
           admin_email: admin_email.toLowerCase().trim(),
           admin_name: admin_name || business_name,
           db_name: dbName,
+          paymentMethodType: resolvedPaymentMethodType,
           plan_status: 'pending_payment',
           status: 'active',
           branding: {
@@ -173,7 +181,8 @@ module.exports = {
 
       // 4. Provision dedicated database, indexes, and initial admin user
       await tenantProvision.provisionTenantDatabase(newTenant, {
-        password: password
+        password: password,
+        paymentMethodType: resolvedPaymentMethodType
       });
 
       // 5. Register subdomain in DomainMappings
@@ -203,7 +212,8 @@ module.exports = {
           subdomain: newTenant.subdomain,
           domain: `${newTenant.subdomain}.${process.env.APP_BASE_DOMAIN || 'upfilly.com'}`,
           dedicated_database: newTenant.db_name,
-          plan_status: newTenant.plan_status
+          plan_status: newTenant.plan_status,
+          paymentMethodType: resolvedPaymentMethodType
         }
       });
     } catch (err) {
@@ -784,7 +794,8 @@ module.exports = {
           cname_status: tenant.cname_status,
           plan_status: tenant.plan_status,
           dedicated_database: tenant.db_name,
-          status: tenant.status
+          status: tenant.status,
+          paymentMethodType: tenant.paymentMethodType || null
         }
       });
     } catch (err) {

@@ -216,6 +216,7 @@ module.exports = {
           mobileNo: ph,
           whitelabel_type: roleType,
           role: roleType,
+          paymentMethodType: t.paymentMethodType || null,
           dedicated_database: t.db_name,
           plan_status: t.plan_status,
           status: t.status,
@@ -320,6 +321,7 @@ module.exports = {
         mobileNo: admPhone,
         role: tenant.whitelabel_type || tenant.role || 'merchant',
         whitelabel_type: tenant.whitelabel_type || tenant.role || 'merchant',
+        paymentMethodType: tenant.paymentMethodType || (tenantAdminUser && tenantAdminUser.paymentMethodType) || null,
         gender: tenant.gender || (tenantAdminUser && tenantAdminUser.gender) || '',
         userName: tenant.userName || tenant.subdomain || '',
         image: tenant.image || (tenantAdminUser && tenantAdminUser.image) || (tenant.branding && tenant.branding.logo_url) || '',
@@ -454,6 +456,12 @@ module.exports = {
       if (req.body.status !== undefined) updatePayload.status = req.body.status;
       if (req.body.plan_status !== undefined) updatePayload.plan_status = req.body.plan_status;
       if (req.body.branding !== undefined) updatePayload.branding = req.body.branding;
+      const incomingPaymentMethodType = req.body.paymentMethodType !== undefined ? req.body.paymentMethodType : req.body.payment_method_type;
+      if (incomingPaymentMethodType !== undefined) {
+        updatePayload.paymentMethodType = incomingPaymentMethodType !== null
+          ? (String(incomingPaymentMethodType).trim() || null)
+          : null;
+      }
 
       // 8. Custom Domain
       if (req.body.custom_domain !== undefined) {
@@ -567,6 +575,7 @@ module.exports = {
               if (updatePayload.website !== undefined) tenantUserUpdate.website = updatePayload.website;
               if (updatePayload.userName !== undefined) tenantUserUpdate.userName = updatePayload.userName;
               if (updatePayload.social_media_platforms !== undefined) tenantUserUpdate.social_media_platforms = updatePayload.social_media_platforms;
+              if (updatePayload.paymentMethodType !== undefined) tenantUserUpdate.paymentMethodType = updatePayload.paymentMethodType;
               if (updatePayload.status) {
                 tenantUserUpdate.status = (updatePayload.status === 'suspended') ? 'deactive' : updatePayload.status;
               }
@@ -594,6 +603,7 @@ module.exports = {
               masterUserUpdate.mobileNo = updatePayload.phone;
             }
             if (updatePayload.dialCode) masterUserUpdate.dialCode = updatePayload.dialCode;
+            if (updatePayload.paymentMethodType !== undefined) masterUserUpdate.paymentMethodType = updatePayload.paymentMethodType;
             if (updatePayload.status) {
               masterUserUpdate.status = (updatePayload.status === 'suspended') ? 'deactive' : updatePayload.status;
             }
@@ -752,7 +762,7 @@ module.exports = {
    */
   provisionTenant: async function (req, res) {
     try {
-      const { tenant_id, subdomain, password } = req.body;
+      const { tenant_id, subdomain, password, paymentMethodType, payment_method_type } = req.body;
 
       let tenant = null;
       const masterDb = await multiTenant.getMasterDb();
@@ -773,7 +783,8 @@ module.exports = {
       }
 
       const provisionResult = await tenantProvision.provisionTenantDatabase(tenant, {
-        password: password || 'Upfilly@2026!'
+        password: password || 'Upfilly@2026!',
+        paymentMethodType: paymentMethodType !== undefined ? paymentMethodType : payment_method_type
       });
 
       return res.status(200).json({

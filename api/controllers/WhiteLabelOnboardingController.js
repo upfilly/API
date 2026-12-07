@@ -119,7 +119,9 @@ module.exports = {
         job_title,
         terms_and_conditions,
         whitelabel_type,
-        plan_id
+        plan_id,
+        paymentMethodType,
+        payment_method_type
       } = req.body;
 
       // 1. Validation
@@ -209,6 +211,11 @@ module.exports = {
         ? (existingMasterUser.brand_name || existingMasterUser.company_name)
         : `${first_name.trim()} ${last_name.trim()}'s Organization`;
 
+      const resolvedPaymentMethodType = resolvePaymentMethodType(
+        { paymentMethodType, payment_method_type },
+        (existingTenant && existingTenant.paymentMethodType) || (existingMasterUser && existingMasterUser.paymentMethodType) || null
+      );
+
       const tenantPayload = {
         business_name: resolvedBusinessName,
         first_name: first_name.trim(),
@@ -219,6 +226,7 @@ module.exports = {
         phone: phone ? phone.trim() : (existingMasterUser ? (existingMasterUser.work_phone || existingMasterUser.mobileNo || '') : ''),
         terms_and_conditions: true,
         whitelabel_type: selectedType,
+        paymentMethodType: resolvedPaymentMethodType,
         master_user_id: existingMasterUser ? String(existingMasterUser._id || existingMasterUser.id) : null,
         is_existing_brand_upgrade: !!existingMasterUser,
         subdomain: draftSubdomain,
@@ -267,6 +275,7 @@ module.exports = {
           tenant_id: tenantId,
           session_token: sessionToken,
           whitelabel_type: selectedType,
+          paymentMethodType: resolvedPaymentMethodType,
           next_step: 'step_b',
           progress: tenantPayload.onboarding_progress
         }
@@ -501,7 +510,9 @@ module.exports = {
         stripe_secret_key,
         environment,
         statement_descriptor,
-        password
+        password,
+        paymentMethodType,
+        payment_method_type
       } = req.body;
 
       if (!tenant_id && !session_token) {
@@ -550,6 +561,11 @@ module.exports = {
       const progress = tenant.onboarding_progress || { step_a: true, step_b: true, step_c: true };
       progress.step_d = true;
 
+      const stepDPaymentMethodType = resolvePaymentMethodType(
+        { paymentMethodType, payment_method_type },
+        tenant.paymentMethodType || null
+      );
+
       const updateData = {
         stripe_connection_mode: 'byok_keys',
         tenant_stripe_publishable_key: cleanPublishableKey,
@@ -557,6 +573,7 @@ module.exports = {
         tenant_stripe_environment: selectedEnv,
         tenant_stripe_currency: stripeCurrency,
         statement_descriptor: statementDesc,
+        paymentMethodType: stepDPaymentMethodType,
         onboarding_step: 'completed',
         onboarding_progress: progress,
         plan_status: 'active',
@@ -651,6 +668,7 @@ module.exports = {
           dedicated_database: tenant.db_name,
           plan_status: tenant.plan_status,
           whitelabel_type: tenant.whitelabel_type,
+          paymentMethodType: tenant.paymentMethodType || null,
           branch_next_step: branchNextStep,
           branch_details: nextStepDetails
         }
@@ -719,6 +737,7 @@ module.exports = {
           session_token: tenant.onboarding_session_token,
           current_step: currentStep,
           whitelabel_type: tenant.whitelabel_type || 'merchant',
+          paymentMethodType: tenant.paymentMethodType || (existingMasterUser && existingMasterUser.paymentMethodType) || null,
           is_existing_brand_upgrade: !!existingMasterUser || !!tenant.master_user_id,
           progress: progress,
           saved_data: {
@@ -737,7 +756,8 @@ module.exports = {
             industry: tenant.industry || (existingMasterUser ? existingMasterUser.industry : ''),
             subdomain: (tenant.subdomain && !tenant.subdomain.startsWith('draft-')) ? tenant.subdomain : '',
             tracking_domain: tenant.tracking_domain,
-            tracking_domain_status: tenant.tracking_domain_status
+            tracking_domain_status: tenant.tracking_domain_status,
+            paymentMethodType: tenant.paymentMethodType || (existingMasterUser && existingMasterUser.paymentMethodType) || null
           }
         }
       });
@@ -822,6 +842,15 @@ module.exports = {
     }
   }
 };
+
+// Helper: Normalize optional paymentMethodType value from request body
+function resolvePaymentMethodType(body, fallback = null) {
+  const raw = body.paymentMethodType !== undefined ? body.paymentMethodType : body.payment_method_type;
+  if (raw === undefined) return fallback;
+  if (raw === null) return null;
+  const trimmed = String(raw).trim();
+  return trimmed || null;
+}
 
 // Helper: Find Tenant by ID or Session Token
 async function getTenantByIdOrToken(tenantId, sessionToken, masterDb) {

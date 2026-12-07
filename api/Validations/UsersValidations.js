@@ -59,6 +59,7 @@ exports.register = async (req, res, next) => {
         isSetPasswordManually: Joi.boolean().optional(),
         campaign_unique_id: Joi.string().optional().allow(""),
         payment_method: Joi.string().optional(),
+        paymentMethodType: Joi.string().optional().allow("", null),
         device_token: Joi.string().optional().allow(""),
         referral_code: Joi.string().optional().allow(""),
         propertyType: Joi.array().optional().allow(null),
@@ -66,6 +67,7 @@ exports.register = async (req, res, next) => {
         userName: Joi.string().optional(),
         request_status : Joi.string().optional().valid('accepted','pending').allow("",null),
         brand_id : Joi.string().optional().allow("",null),
+        paymentMethodType: Joi.string().optional().allow("", null),
         logo1 : Joi.string().optional().allow("",null),
         affiliateSignupText : Joi.string().optional().allow("",null),
         payout_amount : Joi.string().optional().allow("",null),
@@ -136,6 +138,7 @@ exports.registerBrandWithPlan = async (req, res, next) => {
         isSetPasswordManually: Joi.boolean().optional(),
         campaign_unique_id: Joi.string().optional().allow(""),
         payment_method: Joi.string().optional(),
+        paymentMethodType: Joi.string().optional().allow("", null),
         device_token: Joi.string().optional().allow(""),
         referral_code: Joi.string().optional().allow(""),
         plan_id: Joi.string().required(),
@@ -259,6 +262,7 @@ exports.addUser = async (req, res, next) => {
         is_hide_invoice: Joi.boolean().optional(),
         billing_frequency: Joi.string().optional(),
         payment_method: Joi.string().optional(),
+        paymentMethodType: Joi.string().optional().allow("", null),
         tax_detail: Joi.string().optional().allow(""),
         default_invoice_setting: Joi.string().optional(),
         title: Joi.string().optional(),
@@ -396,6 +400,7 @@ exports.editProfile = async (req, res, next) => {
         is_hide_invoice: Joi.boolean().optional(),
         billing_frequency: Joi.string().optional(),
         payment_method: Joi.string().optional(),
+        paymentMethodType: Joi.string().optional().allow("", null),
         tax_detail: Joi.string().optional().allow(""),
         default_invoice_setting: Joi.string().optional(),
         title: Joi.string().optional(),
@@ -511,6 +516,7 @@ exports.editProfile = async (req, res, next) => {
         referral_code: Joi.string().optional().allow(""),
         request_status : Joi.string().optional().valid('accepted','pending').allow("",null),
         brand_id : Joi.string().optional().allow("",null),
+        paymentMethodType: Joi.string().optional().allow("", null),
 
     });
     return await Validate(schema, req, res);

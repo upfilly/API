@@ -174,6 +174,7 @@ module.exports = {
     is_hide_invoice: { type: 'Boolean', defaultsTo: false },
     billing_frequency: { type: 'string' },
     payment_method: { type: 'string' },
+    paymentMethodType: { type: 'string', allowNull: true },
     tax_detail: { type: 'string' },
     default_invoice_setting: { type: 'string' },
     title: { type: 'string' },
