@@ -519,31 +519,36 @@ module.exports = {
         return res.status(400).json({ success: false, code: 400, message: 'tenant_id or session_token is required.' });
       }
 
-      if (!stripe_publishable_key || !stripe_secret_key) {
-        return res.status(400).json({ success: false, code: 400, message: 'Both Stripe Publishable Key and Secret Key are required.' });
+      const cleanSecretKey = stripe_secret_key ? String(stripe_secret_key).trim() : '';
+      const cleanPublishableKey = stripe_publishable_key ? String(stripe_publishable_key).trim() : '';
+      const hasAnyStripeKey = !!(cleanSecretKey || cleanPublishableKey);
+      const hasBothStripeKeys = !!(cleanSecretKey && cleanPublishableKey);
+
+      if (hasAnyStripeKey && !hasBothStripeKeys) {
+        return res.status(400).json({ success: false, code: 400, message: 'Both Stripe Publishable Key and Secret Key are required when configuring Stripe.' });
       }
 
-      const cleanSecretKey = stripe_secret_key.trim();
-      const cleanPublishableKey = stripe_publishable_key.trim();
       const selectedEnv = (environment || 'test').toLowerCase() === 'live' ? 'live' : 'test';
 
-      // 1. Live Validation: Verify credentials against Stripe API & retrieve default currency
+      // 1. Live Validation (only when Stripe BYOK keys are provided)
       let stripeCurrency = 'USD';
-      if (cleanSecretKey.startsWith('sk_test_mock') || cleanSecretKey.startsWith('sk_test_dummy')) {
-        stripeCurrency = 'USD';
-      } else {
-        try {
-          const stripeClient = require('stripe')(cleanSecretKey);
-          const balance = await stripeClient.balance.retrieve();
-          if (balance && balance.available && balance.available[0]) {
-            stripeCurrency = balance.available[0].currency.toUpperCase();
+      if (hasBothStripeKeys) {
+        if (cleanSecretKey.startsWith('sk_test_mock') || cleanSecretKey.startsWith('sk_test_dummy')) {
+          stripeCurrency = 'USD';
+        } else {
+          try {
+            const stripeClient = require('stripe')(cleanSecretKey);
+            const balance = await stripeClient.balance.retrieve();
+            if (balance && balance.available && balance.available[0]) {
+              stripeCurrency = balance.available[0].currency.toUpperCase();
+            }
+          } catch (stripeErr) {
+            return res.status(400).json({
+              success: false,
+              code: 400,
+              message: `Stripe validation failed: ${stripeErr.message}. Please verify your Stripe API keys.`
+            });
           }
-        } catch (stripeErr) {
-          return res.status(400).json({
-            success: false,
-            code: 400,
-            message: `Stripe validation failed: ${stripeErr.message}. Please verify your Stripe API keys.`
-          });
         }
       }
 
@@ -554,8 +559,8 @@ module.exports = {
         return res.status(404).json({ success: false, code: 404, message: 'Tenant onboarding session not found.' });
       }
 
-      // Encrypt Stripe Secret Key with AES
-      const encryptedSecretKey = CommonServices.encrypt(cleanSecretKey);
+      // Encrypt Stripe Secret Key with AES if provided
+      const encryptedSecretKey = hasBothStripeKeys ? CommonServices.encrypt(cleanSecretKey) : null;
       const statementDesc = statement_descriptor || tenant.trading_name || tenant.business_name;
 
       const progress = tenant.onboarding_progress || { step_a: true, step_b: true, step_c: true };
@@ -567,11 +572,7 @@ module.exports = {
       );
 
       const updateData = {
-        stripe_connection_mode: 'byok_keys',
-        tenant_stripe_publishable_key: cleanPublishableKey,
-        tenant_stripe_secret_key: encryptedSecretKey,
-        tenant_stripe_environment: selectedEnv,
-        tenant_stripe_currency: stripeCurrency,
+        stripe_connection_mode: hasBothStripeKeys ? 'byok_keys' : (tenant.stripe_connection_mode || 'platform_hosted'),
         statement_descriptor: statementDesc,
         paymentMethodType: stepDPaymentMethodType,
         onboarding_step: 'completed',
@@ -580,6 +581,12 @@ module.exports = {
         status: 'active',
         updatedAt: new Date()
       };
+      if (hasBothStripeKeys) {
+        updateData.tenant_stripe_publishable_key = cleanPublishableKey;
+        updateData.tenant_stripe_secret_key = encryptedSecretKey;
+        updateData.tenant_stripe_environment = selectedEnv;
+        updateData.tenant_stripe_currency = stripeCurrency;
+      }
 
       await updateTenantRecord(tenant, updateData, masterDb);
 
@@ -593,16 +600,15 @@ module.exports = {
         hashedPassword: !rawPassword ? tenant.draft_password : null
       });
 
-      // 3. Save Stripe BYOK Credentials inside the Dedicated Tenant's Database Settings
+      // 3. Save Payment Gateway / Stripe BYOK Settings inside the Dedicated Tenant's Database
       if (provisionResult && provisionResult.dbName) {
         try {
           const tenantDb = await multiTenant.ensureTenantConnection(provisionResult.dbName);
-          await tenantDb.collection('settings').updateOne(
-            { type: 'payment_gateway' },
-            {
-              $set: {
+          const gatewaySettings = hasBothStripeKeys
+            ? {
                 type: 'payment_gateway',
                 gateway: 'stripe',
+                paymentMethodType: stepDPaymentMethodType || 'stripe',
                 environment: selectedEnv,
                 publishable_key: cleanPublishableKey,
                 secret_key: encryptedSecretKey,
@@ -610,7 +616,17 @@ module.exports = {
                 statement_descriptor: statementDesc,
                 updatedAt: new Date()
               }
-            },
+            : {
+                type: 'payment_gateway',
+                gateway: stepDPaymentMethodType || 'platform_hosted',
+                paymentMethodType: stepDPaymentMethodType || null,
+                statement_descriptor: statementDesc,
+                updatedAt: new Date()
+              };
+
+          await tenantDb.collection('settings').updateOne(
+            { type: 'payment_gateway' },
+            { $set: gatewaySettings },
             { upsert: true }
           );
         } catch (settingsErr) {
