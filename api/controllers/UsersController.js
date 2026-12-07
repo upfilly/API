@@ -54,6 +54,19 @@ function ensureAccountNotRejected(user, tenant) {
 }
 
 /**
+ * Build JWT payload carrying tenant subdomain context when signing in on a tenant.
+ */
+function buildAuthTokenPayload(user, tenant) {
+  const payload = { user_id: user.id, firstName: user.firstName };
+  const subdomain =
+    (tenant && tenant.subdomain) || (user && user.sub_domain) || "";
+  if (subdomain) {
+    payload.subdomain = String(subdomain).toLowerCase().trim();
+  }
+  return payload;
+}
+
+/**
  * Locate the tenant database holding a user ID when a verification link omits ?subdomain=.
  */
 async function findUserTenantContext(userId) {
@@ -832,7 +845,7 @@ module.exports = {
       } else {
         ensureAccountNotRejected(user, req.tenant);
         var token = jwt.sign(
-          { user_id: user.id, firstName: user.firstName },
+          buildAuthTokenPayload(user, req.tenant),
           { issuer: "upfilly", subject: user.email, audience: "public" }
         );
 
@@ -1033,7 +1046,7 @@ module.exports = {
       }
 
       var token = jwt.sign(
-        { user_id: user.id, firstName: user.firstName },
+        buildAuthTokenPayload(user, req.tenant),
         { issuer: "upfilly", subject: user.email, audience: "upfilly" }
       );
       const refreshToken = jwt.sign(
@@ -4255,7 +4268,7 @@ module.exports = {
 
       const new_date = new Date();
       const token = jwt.sign(
-        { user_id: get_user.id, firstName: get_user.firstName },
+        buildAuthTokenPayload(get_user, req.tenant),
         { issuer: "Jcsoftware", subject: get_user.email, audience: "upfilly" }
       );
 

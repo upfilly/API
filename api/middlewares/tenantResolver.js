@@ -10,8 +10,89 @@
  *                 - Connects to dedicated tenant database and binds to AsyncLocalStorage (ALS)
  */
 
+const { ObjectId } = require('mongodb');
 const multiTenant = require('../utils/multiTenant');
 const tenantHost = require('../services/tenantHost.service');
+const jwtService = require('../services/jwt');
+
+function extractBearerToken(req) {
+  if (req.headers && req.headers.authorization) {
+    const parts = String(req.headers.authorization).split(' ');
+    if (parts.length === 2 && /^Bearer$/i.test(parts[0])) {
+      return parts[1];
+    }
+  }
+  if (req.query && req.query.access_token) {
+    return String(req.query.access_token);
+  }
+  return null;
+}
+
+function verifyJwtPayload(token) {
+  if (!token) return Promise.resolve(null);
+  const verifier = (typeof jwt !== 'undefined' && jwt.decode && jwt.verify) ? jwt : jwtService;
+  const decoded = verifier.decode(token);
+  if (!decoded) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    verifier.verify(token, decoded, (err, payload) => {
+      if (err || !payload) return resolve(null);
+      return resolve(payload);
+    });
+  });
+}
+
+async function findTenantByUserToken(req, rawHost) {
+  const token = extractBearerToken(req);
+  if (!token) return null;
+
+  const payload = await verifyJwtPayload(token);
+  if (!payload) return null;
+
+  const masterDb = await multiTenant.getMasterDb();
+  if (!masterDb) return null;
+
+  if (payload.subdomain) {
+    const slug = String(payload.subdomain).toLowerCase().trim();
+    const bySub = await masterDb.collection('tenants').findOne({ subdomain: slug, isDeleted: { $ne: true } });
+    if (bySub) {
+      return { hostInfo: { kind: 'tenant', subdomain: bySub.subdomain, host: rawHost }, tenant: bySub };
+    }
+  }
+
+  if (!payload.user_id) return null;
+
+  const userQuery = ObjectId.isValid(payload.user_id)
+    ? { $or: [{ _id: new ObjectId(payload.user_id) }, { id: payload.user_id }] }
+    : { id: payload.user_id };
+
+  // Keep master/super-admin tokens operating on Master DB
+  const masterUser = await masterDb.collection('users').findOne(userQuery, { projection: { _id: 1 } });
+  if (masterUser) return null;
+
+  const tenants = await masterDb
+    .collection('tenants')
+    .find({
+      db_name: { $exists: true, $nin: [null, ''] },
+      isDeleted: { $ne: true }
+    })
+    .toArray();
+
+  for (const tenant of tenants) {
+    try {
+      const tenantDb = await multiTenant.ensureTenantConnection(tenant.db_name, tenant.db_connection_uri);
+      const found = await tenantDb.collection('users').findOne(userQuery, { projection: { _id: 1 } });
+      if (found) {
+        return { hostInfo: { kind: 'tenant', subdomain: tenant.subdomain, host: rawHost }, tenant };
+      }
+    } catch (err) {
+      if (typeof sails !== 'undefined' && sails.log) {
+        sails.log.warn(`tenantResolver: skipped token lookup in '${tenant.db_name}':`, err.message);
+      }
+    }
+  }
+
+  return null;
+}
 
 // Paths that are globally agnostic of tenant context (master platform operations)
 const TENANT_AGNOSTIC_PATH_PREFIXES = [
@@ -105,6 +186,22 @@ module.exports = async function tenantResolver(req, res, next) {
     }
   }
 
+  // 3b. If still on root/platform host without tenant headers, infer tenant from verified Bearer JWT
+  let tokenResolvedTenant = null;
+  if (hostInfo.kind === 'root' || hostInfo.kind === 'platform-admin') {
+    try {
+      const tokenMatch = await findTenantByUserToken(req, rawHost);
+      if (tokenMatch) {
+        hostInfo = tokenMatch.hostInfo;
+        tokenResolvedTenant = tokenMatch.tenant;
+      }
+    } catch (tokenErr) {
+      if (typeof sails !== 'undefined' && sails.log) {
+        sails.log.warn('tenantResolver: Error resolving tenant from token:', tokenErr.message);
+      }
+    }
+  }
+
   // 4. If platform root or admin portal without tenant origin/header, execute in master platform context
   if (hostInfo.kind === 'root' || hostInfo.kind === 'platform-admin') {
     req.tenant = null;
@@ -113,60 +210,62 @@ module.exports = async function tenantResolver(req, res, next) {
   }
 
   // 5. Lookup Tenant record from Master Database (upfilly_master)
-  let tenant = null;
-  try {
-    const queryObj = hostInfo.kind === 'tenant'
-      ? { subdomain: hostInfo.subdomain, isDeleted: false }
-      : { custom_domain: hostInfo.customDomain, isDeleted: false };
+  let tenant = tokenResolvedTenant;
+  if (!tenant) {
+    try {
+      const queryObj = hostInfo.kind === 'tenant'
+        ? { subdomain: hostInfo.subdomain, isDeleted: false }
+        : { custom_domain: hostInfo.customDomain, isDeleted: false };
 
-    if (typeof Tenants !== 'undefined' && Tenants.findOne) {
-      tenant = await Tenants.findOne(queryObj);
-    }
+      if (typeof Tenants !== 'undefined' && Tenants.findOne) {
+        tenant = await Tenants.findOne(queryObj);
+      }
 
-    if (!tenant) {
-      const masterDb = await multiTenant.getMasterDb();
-      if (masterDb) {
-        const mongoQuery = hostInfo.kind === 'tenant'
-          ? { subdomain: hostInfo.subdomain, isDeleted: { $ne: true } }
-          : { custom_domain: hostInfo.customDomain, isDeleted: { $ne: true } };
-        tenant = await masterDb.collection('tenants').findOne(mongoQuery);
+      if (!tenant) {
+        const masterDb = await multiTenant.getMasterDb();
+        if (masterDb) {
+          const mongoQuery = hostInfo.kind === 'tenant'
+            ? { subdomain: hostInfo.subdomain, isDeleted: { $ne: true } }
+            : { custom_domain: hostInfo.customDomain, isDeleted: { $ne: true } };
+          tenant = await masterDb.collection('tenants').findOne(mongoQuery);
 
-        // Fallback: Check if an existing brand user registered this sub_domain in users collection
-        if (!tenant && hostInfo.kind === 'tenant') {
-          const legacyUser = await masterDb.collection('users').findOne({
-            sub_domain: hostInfo.subdomain,
-            isDeleted: { $ne: true }
-          });
-          if (legacyUser) {
-            const tenantSlug = hostInfo.subdomain;
-            const dedicatedDbName = multiTenant.buildTenantDbName(tenantSlug);
-            const newTenantDoc = {
-              business_name: legacyUser.company_name || legacyUser.brand_name || `${legacyUser.firstName || 'Brand'} Organization`,
-              subdomain: tenantSlug,
-              db_name: dedicatedDbName,
-              admin_email: (legacyUser.email || '').toLowerCase().trim(),
-              admin_name: legacyUser.fullName || `${legacyUser.firstName || ''} ${legacyUser.lastName || ''}`.trim(),
-              whitelabel_type: 'merchant',
-              onboarding_step: 'completed',
-              plan_status: 'active',
-              status: 'active',
-              master_user_id: String(legacyUser._id || legacyUser.id),
-              is_existing_brand_upgrade: true,
-              isDeleted: false,
-              createdAt: new Date(),
-              updatedAt: new Date()
-            };
-            const ins = await masterDb.collection('tenants').insertOne(newTenantDoc);
-            newTenantDoc._id = ins.insertedId;
-            newTenantDoc.id = ins.insertedId.toString();
-            tenant = newTenantDoc;
+          // Fallback: Check if an existing brand user registered this sub_domain in users collection
+          if (!tenant && hostInfo.kind === 'tenant') {
+            const legacyUser = await masterDb.collection('users').findOne({
+              sub_domain: hostInfo.subdomain,
+              isDeleted: { $ne: true }
+            });
+            if (legacyUser) {
+              const tenantSlug = hostInfo.subdomain;
+              const dedicatedDbName = multiTenant.buildTenantDbName(tenantSlug);
+              const newTenantDoc = {
+                business_name: legacyUser.company_name || legacyUser.brand_name || `${legacyUser.firstName || 'Brand'} Organization`,
+                subdomain: tenantSlug,
+                db_name: dedicatedDbName,
+                admin_email: (legacyUser.email || '').toLowerCase().trim(),
+                admin_name: legacyUser.fullName || `${legacyUser.firstName || ''} ${legacyUser.lastName || ''}`.trim(),
+                whitelabel_type: 'merchant',
+                onboarding_step: 'completed',
+                plan_status: 'active',
+                status: 'active',
+                master_user_id: String(legacyUser._id || legacyUser.id),
+                is_existing_brand_upgrade: true,
+                isDeleted: false,
+                createdAt: new Date(),
+                updatedAt: new Date()
+              };
+              const ins = await masterDb.collection('tenants').insertOne(newTenantDoc);
+              newTenantDoc._id = ins.insertedId;
+              newTenantDoc.id = ins.insertedId.toString();
+              tenant = newTenantDoc;
+            }
           }
         }
       }
-    }
-  } catch (err) {
-    if (typeof sails !== 'undefined' && sails.log) {
-      sails.log.error('tenantResolver: Error querying tenant:', err.message);
+    } catch (err) {
+      if (typeof sails !== 'undefined' && sails.log) {
+        sails.log.error('tenantResolver: Error querying tenant:', err.message);
+      }
     }
   }
 
