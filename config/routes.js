@@ -49,6 +49,8 @@ module.exports.routes = {
   "get /admin/whitelabel/tenant/:id": "WhiteLabelAdminController.getTenantDetails",
   "put /admin/whitelabel/tenant/:id": "WhiteLabelAdminController.updateTenant",
   "put /admin/whitelabel/tenant/:id/status": "WhiteLabelAdminController.updateTenantStatus",
+  "put /admin/whitelabel/tenant/:id/approval": "WhiteLabelAdminController.updateTenantApproval",
+  "put /admin/whitelabel/tenant/:id/request-status": "WhiteLabelAdminController.updateTenantApproval",
   "delete /admin/whitelabel/tenant/:id": "WhiteLabelAdminController.softDeleteTenant",
   "put /admin/whitelabel/tenant/:id/delete": "WhiteLabelAdminController.softDeleteTenant",
   "post /admin/whitelabel/tenant/provision": "WhiteLabelAdminController.provisionTenant",

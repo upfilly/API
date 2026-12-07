@@ -222,6 +222,19 @@ module.exports = {
       type: 'boolean',
       defaultsTo: false
     },
+    profile_completed: {
+      type: 'boolean',
+      defaultsTo: false
+    },
+    request_status: {
+      type: 'string',
+      isIn: ['pending', 'accepted', 'rejected'],
+      defaultsTo: 'pending'
+    },
+    reason: {
+      type: 'string',
+      allowNull: true
+    },
     onboarding_checklist: {
       type: 'json',
       defaultsTo: { tracking_domain: false, branding: false, team_invites: false }

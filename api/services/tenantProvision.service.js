@@ -124,6 +124,7 @@ module.exports = {
           role: 'admin',
           isVerified: 'Y',
           status: 'active',
+          request_status: tenant.request_status || 'pending',
           terms_and_conditions: true,
           sub_domain: tenant.subdomain,
           paymentMethodType: options.paymentMethodType !== undefined ? options.paymentMethodType : (tenant.paymentMethodType || null),
@@ -261,12 +262,12 @@ module.exports = {
         try {
           await masterDb.collection('tenants').updateOne(
             { _id: new ObjectId(String(tenantId)) },
-            { $set: { db_name: dbName, provisioned_at: new Date() } }
+            { $set: { db_name: dbName, provisioned_at: new Date(), request_status: tenant.request_status || 'pending' } }
           );
         } catch (e) {
           await masterDb.collection('tenants').updateOne(
             { id: String(tenantId) },
-            { $set: { db_name: dbName, provisioned_at: new Date() } }
+            { $set: { db_name: dbName, provisioned_at: new Date(), request_status: tenant.request_status || 'pending' } }
           );
         }
       }

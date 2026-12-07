@@ -2585,7 +2585,113 @@ exports.changeRequestStatus = async (options) => {
   
   `
 
-    SmtpController.sendEmail(email, 'Account Registration Request', message)
+    await SmtpController.sendEmail(email, 'Account Registration Request', message)
+};
+
+exports.whiteLabelRequestStatusEmail = async (options) => {
+    const email = options.email;
+    if (!email) return;
+
+    const status = String(options.status || '').toLowerCase().trim();
+    const reason = options.reason ? String(options.reason).trim() : '';
+    const fullName = Services.Utils.title_case(options.fullName || 'there');
+    const businessName = options.businessName || '';
+    const baseDomain = tenantHost.getPrimaryBaseDomain();
+    const portalUrl = options.portalUrl
+        ? String(options.portalUrl).replace(/\/+$/, '')
+        : (options.subdomain ? `https://${options.subdomain}.${baseDomain}` : `https://${baseDomain}`);
+    const loginUrl = options.loginUrl || `${portalUrl}/login`;
+
+    const isRejected = status === 'rejected';
+    const subject = isRejected
+        ? 'White-Label Account Application Update - Rejected'
+        : 'White-Label Account Approved';
+    const matter = isRejected
+        ? `Regret to inform you that your white-label account${businessName ? ` (<strong>${businessName}</strong>)` : ''} has been rejected by Super Admin.${reason ? `<br><br><b>Reason:</b> ${reason}` : ''}<br><br>Please contact support if you have questions.`
+        : `Congratulations! Your white-label account${businessName ? ` (<strong>${businessName}</strong>)` : ''} has been approved by Super Admin. You can now access your portal.`;
+
+    const ctaHtml = isRejected
+        ? ''
+        : `<div style="margin: 2rem 0px;">
+               <a style="background: #2396F0;text-decoration: none;border-radius: 20px;color: #fff;padding: 10px 24px;font-size: 14px;display: inline-block;" href="${loginUrl}">Dashboard</a>
+           </div>`;
+
+    const message = `
+    <body style="font-family: sans-serif;">
+        <div style="width:600px;margin: auto;margin-top: 2rem;box-shadow: 0px 0px 20px -15px #000;position: relative;">
+            <div style="text-align: center;">
+                <div style="background: url('${credentials.BACK_WEB_URL}/images/banner.png'); background-size: 100% !important;width: 100% !important; height: 260px;">
+                </div>
+                <div style="margin-top:-190px !important;">
+                    <div style="width: 225px; height: 225px; box-shadow: 10px 4px 3px 0px #0000000d; padding: 1rem;
+                    text-align: center; display: -webkit-flex; border: 5px solid #00BAFF; background: #fff; margin: auto; border-radius: 50%; display: flex; justify-content: center;align-items: center;">
+                        <div>
+                            <img src="${credentials.BACK_WEB_URL}/images/upfilly.png" style="width:115px; height: 40px; object-fit: contain;">
+                            <h1 style="margin-bottom: 0px; margin-top: 10px; font-size: 18px;"><span style="font-weight: 400;color:#373737;">Hi </span>${fullName},</h1>
+                            <p style="margin-top: 0px; font-size: 14px; color:#373737; margin-bottom: 0;">White-Label Account ${isRejected ? 'Rejected' : 'Approved'}</p>
+                        </div>
+                    </div>
+                </div>
+                <div style="max-width: 380px; margin: auto; padding-bottom: 2rem;">
+                    <img src="${credentials.BACK_WEB_URL}/images/Daco.png" style="width: 60px;margin-top: 2rem;">
+                    <p style="margin-bottom: 12px;color: #747474;font-size: 13px;line-height: 18px;">${matter}</p>
+                    ${ctaHtml}
+                    <p style="color: #626262;font-size: 11px;margin-bottom: 0px;">Copyright © ${new Date().getFullYear()}</p>
+                </div>
+            </div>
+        </div>
+    </body>`;
+
+    await SmtpController.sendEmail(email, subject, message);
+};
+
+exports.whiteLabelProfileCompletedAdminEmail = async (options) => {
+    const adminEmails = Array.isArray(options.adminEmails) ? options.adminEmails.filter(Boolean) : (options.adminEmail ? [options.adminEmail] : []);
+    if (adminEmails.length === 0) return;
+
+    const userName = Services.Utils.title_case(options.fullName || 'White-Label User');
+    const businessName = options.businessName || '';
+    const userEmail = options.userEmail || '';
+    const subdomain = options.subdomain || '';
+    const baseDomain = tenantHost.getPrimaryBaseDomain();
+    const portalUrl = subdomain ? `https://${subdomain}.${baseDomain}` : '';
+    const adminUrl = (credentials.ADMIN_WEB_URL || `https://admin.${baseDomain}`).replace(/\/+$/, '');
+
+    const message = `
+    <body style="font-family: sans-serif;">
+        <div style="width:600px;margin: auto;margin-top: 2rem;box-shadow: 0px 0px 20px -15px #000;position: relative;">
+            <div style="text-align: center;">
+                <div style="background: url('${credentials.BACK_WEB_URL}/images/banner.png'); background-size: 100% !important;width: 100% !important; height: 260px;">
+                </div>
+                <div style="margin-top:-190px !important;">
+                    <div style="width: 225px; height: 225px; box-shadow: 10px 4px 3px 0px #0000000d; padding: 1rem;
+                    text-align: center; display: -webkit-flex; border: 5px solid #00BAFF; background: #fff; margin: auto; border-radius: 50%; display: flex; justify-content: center;align-items: center;">
+                        <div>
+                            <img src="${credentials.BACK_WEB_URL}/images/upfilly.png" style="width:115px; height: 40px; object-fit: contain;">
+                            <h1 style="margin-bottom: 0px; margin-top: 10px; font-size: 18px;">Approval Required</h1>
+                            <p style="margin-top: 0px; font-size: 14px; color:#373737; margin-bottom: 0;">A white-label account completed its profile.</p>
+                        </div>
+                    </div>
+                </div>
+                <div style="max-width: 380px; margin: auto; padding-bottom: 2rem;">
+                    <img src="${credentials.BACK_WEB_URL}/images/Daco.png" style="width: 60px;margin-top: 2rem;">
+                    ${businessName ? `<p style="color:#373737;font-size:13px;margin:8px 0 4px;"><strong>Organization:</strong> ${businessName}</p>` : ''}
+                    <p style="color:#373737;font-size:13px;margin:4px 0;"><strong>Admin Name:</strong> ${userName}</p>
+                    ${userEmail ? `<p style="color:#373737;font-size:13px;margin:4px 0;"><strong>Email:</strong> ${userEmail}</p>` : ''}
+                    ${portalUrl ? `<p style="color:#373737;font-size:13px;margin:4px 0 12px;"><strong>Portal:</strong> <a href="${portalUrl}" style="color:#2396F0;">${portalUrl}</a></p>` : ''}
+                    <p style="margin-bottom: 18px;color: #747474;font-size: 13px;line-height: 18px;">All required profile information has been submitted and is waiting for Super Admin approval.</p>
+                    <div style="margin: 1.5rem 0px;">
+                        <a style="background: #2396F0;text-decoration: none;border-radius: 20px;color: #fff;padding: 10px 24px;font-size: 14px;display: inline-block;" href="${adminUrl}">Review in Super Admin</a>
+                    </div>
+                    <p style="color: #626262;font-size: 11px;margin-bottom: 0px;">Copyright © ${new Date().getFullYear()}</p>
+                </div>
+            </div>
+        </div>
+    </body>`;
+
+    for (const adminEmail of adminEmails) {
+        await SmtpController.sendEmail(adminEmail, 'White-Label Account Waiting for Approval', message);
+    }
 };
 
 

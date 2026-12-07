@@ -14,6 +14,7 @@ const multiTenant = require('../utils/multiTenant');
 const tenantProvision = require('../services/tenantProvision.service');
 const tenantHost = require('../services/tenantHost.service');
 const response = require('../services/Response');
+const Emails = require('../Emails/index');
 
 module.exports = {
   /**
@@ -150,6 +151,7 @@ module.exports = {
       const search = (req.query.search || '').trim();
       const statusFilter = req.query.status;
       const planStatusFilter = req.query.plan_status;
+      const requestStatusFilter = (req.query.request_status || '').toLowerCase().trim();
 
       const masterDb = await multiTenant.getMasterDb();
 
@@ -164,6 +166,13 @@ module.exports = {
       }
       if (planStatusFilter) {
         query.plan_status = planStatusFilter;
+      }
+      if (requestStatusFilter && requestStatusFilter !== 'all') {
+        if (requestStatusFilter === 'pending') {
+          query.request_status = { $in: ['pending', null] };
+        } else {
+          query.request_status = requestStatusFilter;
+        }
       }
       if (search) {
         query.$or = [
@@ -220,6 +229,9 @@ module.exports = {
           dedicated_database: t.db_name,
           plan_status: t.plan_status,
           status: t.status,
+          request_status: t.request_status || 'pending',
+          reason: t.reason || null,
+          profile_completed: !!t.profile_completed,
           createdAt: t.createdAt,
           updatedAt: t.updatedAt
         };
@@ -322,6 +334,9 @@ module.exports = {
         role: tenant.whitelabel_type || tenant.role || 'merchant',
         whitelabel_type: tenant.whitelabel_type || tenant.role || 'merchant',
         paymentMethodType: tenant.paymentMethodType || (tenantAdminUser && tenantAdminUser.paymentMethodType) || null,
+        request_status: (tenantAdminUser && tenantAdminUser.request_status) || tenant.request_status || 'pending',
+        reason: (tenantAdminUser && tenantAdminUser.reason) || tenant.reason || null,
+        profile_completed: !!tenant.profile_completed,
         gender: tenant.gender || (tenantAdminUser && tenantAdminUser.gender) || '',
         userName: tenant.userName || tenant.subdomain || '',
         image: tenant.image || (tenantAdminUser && tenantAdminUser.image) || (tenant.branding && tenant.branding.logo_url) || '',
@@ -452,10 +467,17 @@ module.exports = {
         }
       }
 
-      // 7. Status & Plan Status
+      // 7. Status, Plan Status & Request Approval Status
       if (req.body.status !== undefined) updatePayload.status = req.body.status;
       if (req.body.plan_status !== undefined) updatePayload.plan_status = req.body.plan_status;
       if (req.body.branding !== undefined) updatePayload.branding = req.body.branding;
+      if (req.body.request_status !== undefined) {
+        const normReq = normalizeRequestStatus(req.body.request_status);
+        if (normReq) updatePayload.request_status = normReq;
+      }
+      if (req.body.reason !== undefined) {
+        updatePayload.reason = req.body.reason ? String(req.body.reason).trim() : null;
+      }
       const incomingPaymentMethodType = req.body.paymentMethodType !== undefined ? req.body.paymentMethodType : req.body.payment_method_type;
       if (incomingPaymentMethodType !== undefined) {
         updatePayload.paymentMethodType = incomingPaymentMethodType !== null
@@ -576,6 +598,8 @@ module.exports = {
               if (updatePayload.userName !== undefined) tenantUserUpdate.userName = updatePayload.userName;
               if (updatePayload.social_media_platforms !== undefined) tenantUserUpdate.social_media_platforms = updatePayload.social_media_platforms;
               if (updatePayload.paymentMethodType !== undefined) tenantUserUpdate.paymentMethodType = updatePayload.paymentMethodType;
+              if (updatePayload.request_status !== undefined) tenantUserUpdate.request_status = updatePayload.request_status;
+              if (updatePayload.reason !== undefined) tenantUserUpdate.reason = updatePayload.reason;
               if (updatePayload.status) {
                 tenantUserUpdate.status = (updatePayload.status === 'suspended') ? 'deactive' : updatePayload.status;
               }
@@ -644,47 +668,94 @@ module.exports = {
   },
 
   /**
-   * 2c. Update Tenant Status (Suspend / Activate / Cancel Plan)
+   * 2c. Update Tenant Status (Suspend / Activate / Cancel Plan, plus optional request_status approval)
    * PUT /admin/whitelabel/tenant/:id/status
    */
   updateTenantStatus: async function (req, res) {
     try {
       const tenantId = req.params.id;
-      const { status, plan_status } = req.body;
+      const { status, plan_status, request_status, reason } = req.body;
 
-      if (!status && !plan_status) {
+      if (!status && !plan_status && !request_status) {
         return res.status(400).json({
           success: false,
           code: 400,
-          message: 'Provide at least status or plan_status to update.'
+          message: 'Provide at least status, plan_status, or request_status to update.'
         });
       }
 
-      const updatePayload = { updatedAt: new Date() };
-      if (status) updatePayload.status = status;
-      if (plan_status) updatePayload.plan_status = plan_status;
-
       const masterDb = await multiTenant.getMasterDb();
-      if (masterDb) {
-        const { ObjectId } = require('mongodb');
-        try {
-          await masterDb.collection('tenants').updateOne({ _id: new ObjectId(tenantId) }, { $set: updatePayload });
-        } catch (e) {
-          await masterDb.collection('tenants').updateOne({ id: tenantId }, { $set: updatePayload });
-        }
-      }
+      const result = await applyTenantStatusAndApproval({
+        tenantId,
+        status,
+        planStatus: plan_status,
+        requestStatus: request_status,
+        reason,
+        masterDb
+      });
 
-      if (typeof Tenants !== 'undefined') {
-        try {
-          await Tenants.updateOne({ id: tenantId }).set(updatePayload);
-        } catch (e) {}
+      if (result.error) {
+        return res.status(result.code || 400).json({
+          success: false,
+          code: result.code || 400,
+          message: result.error
+        });
       }
 
       return res.status(200).json({
         success: true,
         code: 200,
-        message: 'Tenant status successfully updated',
-        data: { tenant_id: tenantId, ...updatePayload }
+        message: result.request_status
+          ? `Tenant request ${result.request_status} successfully`
+          : 'Tenant status successfully updated',
+        data: result
+      });
+    } catch (err) {
+      return res.status(500).json({ success: false, code: 500, message: err.message });
+    }
+  },
+
+  /**
+   * 2c-1. Super Admin Approve or Reject White-Label Tenant Account
+   * PUT /admin/whitelabel/tenant/:id/approval (alias: PUT /admin/whitelabel/tenant/:id/request-status)
+   * Body: { request_status: "accepted" | "rejected" | "pending", reason?: "..." } (also accepts `status`)
+   */
+  updateTenantApproval: async function (req, res) {
+    try {
+      const tenantId = req.params.id;
+      const rawApproval = req.body.request_status !== undefined ? req.body.request_status : req.body.status;
+      const reason = req.body.reason;
+
+      const normalizedStatus = normalizeRequestStatus(rawApproval);
+      if (!normalizedStatus) {
+        return res.status(400).json({
+          success: false,
+          code: 400,
+          message: "request_status must be 'accepted', 'rejected', or 'pending'."
+        });
+      }
+
+      const masterDb = await multiTenant.getMasterDb();
+      const result = await applyTenantStatusAndApproval({
+        tenantId,
+        requestStatus: normalizedStatus,
+        reason,
+        masterDb
+      });
+
+      if (result.error) {
+        return res.status(result.code || 400).json({
+          success: false,
+          code: result.code || 400,
+          message: result.error
+        });
+      }
+
+      return res.status(200).json({
+        success: true,
+        code: 200,
+        message: `White-label account ${normalizedStatus} successfully`,
+        data: result
       });
     } catch (err) {
       return res.status(500).json({ success: false, code: 500, message: err.message });
@@ -1704,5 +1775,137 @@ async function resolveUsersAndTenants(masterDb, records, ObjectId) {
   }
 
   return { userMap, tenantMap };
+}
+
+function normalizeRequestStatus(value) {
+  if (!value) return null;
+  const norm = String(value).toLowerCase().trim();
+  if (norm === 'approved' || norm === 'accept' || norm === 'accepted') return 'accepted';
+  if (norm === 'reject' || norm === 'rejected') return 'rejected';
+  if (norm === 'pending') return 'pending';
+  return null;
+}
+
+/**
+ * Shared helper to update tenant status and/or Super Admin approval (request_status + reason)
+ * across Master DB (tenants & master users), Tenant DB (admin user), and send notification email.
+ */
+async function applyTenantStatusAndApproval({ tenantId, status, planStatus, requestStatus, reason, masterDb }) {
+  const { ObjectId } = require('mongodb');
+  let tenant = null;
+
+  if (masterDb) {
+    try {
+      tenant = await masterDb.collection('tenants').findOne({ _id: new ObjectId(tenantId), isDeleted: { $ne: true } });
+    } catch (e) {}
+    if (!tenant) {
+      tenant = await masterDb.collection('tenants').findOne({ id: tenantId, isDeleted: { $ne: true } });
+    }
+  }
+  if (!tenant && typeof Tenants !== 'undefined') {
+    tenant = await Tenants.findOne({ id: tenantId, isDeleted: false });
+  }
+  if (!tenant) {
+    return { code: 404, error: 'Tenant not found' };
+  }
+
+  let normalizedRequestStatus = null;
+  if (requestStatus !== undefined && requestStatus !== null && requestStatus !== '') {
+    normalizedRequestStatus = normalizeRequestStatus(requestStatus);
+    if (!normalizedRequestStatus) {
+      return { code: 400, error: "request_status must be 'accepted', 'rejected', or 'pending'." };
+    }
+  }
+
+  const cleanReason = reason !== undefined
+    ? (reason ? String(reason).trim() : null)
+    : undefined;
+
+  const updatePayload = { updatedAt: new Date() };
+  if (status) updatePayload.status = status;
+  if (planStatus) updatePayload.plan_status = planStatus;
+  if (normalizedRequestStatus) {
+    updatePayload.request_status = normalizedRequestStatus;
+    if (normalizedRequestStatus === 'accepted' && !status) {
+      updatePayload.status = 'active';
+    }
+  }
+  if (cleanReason !== undefined) {
+    updatePayload.reason = cleanReason;
+  }
+
+  const resolvedTenantId = String(tenant._id || tenant.id || tenantId);
+  if (masterDb) {
+    try {
+      await masterDb.collection('tenants').updateOne({ _id: new ObjectId(resolvedTenantId) }, { $set: updatePayload });
+    } catch (e) {
+      await masterDb.collection('tenants').updateOne({ id: resolvedTenantId }, { $set: updatePayload });
+    }
+  }
+  if (typeof Tenants !== 'undefined') {
+    try {
+      await Tenants.updateOne({ id: resolvedTenantId }).set(updatePayload);
+    } catch (e) {}
+  }
+
+  // Sync request_status / reason / status into Tenant DB admin user so GET /user/detail & frontend reflect approval
+  let updatedTenantUserId = null;
+  if (tenant.db_name && (normalizedRequestStatus || cleanReason !== undefined || status)) {
+    try {
+      const tenantDb = await multiTenant.ensureTenantConnection(tenant.db_name, tenant.db_connection_uri);
+      if (tenantDb) {
+        const userFilter = {
+          $or: [
+            ...(tenant.admin_email ? [{ email: tenant.admin_email.toLowerCase().trim() }] : []),
+            { role: 'admin' },
+            { role: 'super_admin' },
+            { role: 'brand' }
+          ]
+        };
+        const tenantUser = await tenantDb.collection('users').findOne(userFilter);
+        if (tenantUser) {
+          updatedTenantUserId = String(tenantUser._id || tenantUser.id);
+          const tenantUserUpdate = { updatedAt: new Date() };
+          if (normalizedRequestStatus) tenantUserUpdate.request_status = normalizedRequestStatus;
+          if (cleanReason !== undefined) tenantUserUpdate.reason = cleanReason;
+          if (status) tenantUserUpdate.status = (status === 'suspended') ? 'deactive' : status;
+          await tenantDb.collection('users').updateOne({ _id: tenantUser._id }, { $set: tenantUserUpdate });
+        }
+      }
+    } catch (dbErr) {
+      sails.log.warn('WhiteLabelAdminController: Failed syncing approval to tenant user:', dbErr.message);
+    }
+  }
+
+  // Send approval/rejection notification email to white-label tenant admin
+  let emailSent = false;
+  if (normalizedRequestStatus && ['accepted', 'rejected'].includes(normalizedRequestStatus) && tenant.admin_email) {
+    try {
+      await Emails.OnboardingEmails.whiteLabelRequestStatusEmail({
+        email: tenant.admin_email,
+        fullName: tenant.admin_name || `${tenant.first_name || ''} ${tenant.last_name || ''}`.trim() || tenant.business_name,
+        businessName: tenant.business_name,
+        subdomain: tenant.subdomain,
+        status: normalizedRequestStatus,
+        reason: cleanReason !== undefined ? cleanReason : (tenant.reason || '')
+      });
+      emailSent = true;
+    } catch (emailErr) {
+      sails.log.warn('WhiteLabelAdminController: Failed sending approval email:', emailErr.message);
+    }
+  }
+
+  return {
+    tenant_id: resolvedTenantId,
+    user_id: updatedTenantUserId,
+    subdomain: tenant.subdomain,
+    admin_email: tenant.admin_email,
+    request_status: normalizedRequestStatus || tenant.request_status || 'pending',
+    reason: cleanReason !== undefined ? cleanReason : (tenant.reason || null),
+    status: updatePayload.status || tenant.status,
+    plan_status: updatePayload.plan_status || tenant.plan_status,
+    email_sent: emailSent,
+    updatedAt: updatePayload.updatedAt
+  };
 }
 

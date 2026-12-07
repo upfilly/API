@@ -22,6 +22,16 @@ const readXlsxFile = require("read-excel-file/node");
 const { google } = require("googleapis");
 const OAuth2Client = google.auth.OAuth2;
 const stripe = require("stripe")(credentials.PAYMENT_INFO.SECREATKEY);
+const multiTenant = require("../utils/multiTenant");
+
+function hasCompletedRequiredTenantProfile(user) {
+  if (!user) return false;
+  const hasName = !!(user.fullName || user.firstName);
+  const hasEmail = !!user.email;
+  const hasPhone = !!(user.mobileNo || user.phone);
+  const hasLocation = !!(user.address && user.country && user.city);
+  return hasName && hasEmail && hasPhone && hasLocation;
+}
 
 function generateUserNameFromJSON(data) {
   if (!data || typeof data !== "object") return "";
@@ -3776,6 +3786,56 @@ module.exports = {
             }
           }
         }
+
+        // Notify Super Admin when a white-label tenant user finishes filling required profile details
+        if (req.tenant && (hasCompletedRequiredTenantProfile(update_user) || req.body.profile_completed === true)) {
+          const alreadyCompleted = !!req.tenant.profile_completed;
+          const pendingApproval = (update_user.request_status || req.tenant.request_status || 'pending') !== 'accepted';
+          if (!alreadyCompleted && pendingApproval) {
+            try {
+              const masterDb = await multiTenant.getMasterDb();
+              const tenantIdStr = String(req.tenant._id || req.tenant.id);
+              const tenantApprovalUpdate = {
+                profile_completed: true,
+                request_status: req.tenant.request_status || 'pending',
+                updatedAt: new Date()
+              };
+              if (masterDb) {
+                try {
+                  await masterDb.collection('tenants').updateOne({ _id: new ObjectId(tenantIdStr) }, { $set: tenantApprovalUpdate });
+                } catch (e) {
+                  await masterDb.collection('tenants').updateOne({ id: tenantIdStr }, { $set: tenantApprovalUpdate });
+                }
+              }
+              if (!update_user.request_status) {
+                try {
+                  await Users.updateOne({ id: update_user.id }, { request_status: 'pending' });
+                } catch (e) {}
+              }
+
+              // Resolve active Super Admin email(s) from Master DB
+              let adminEmails = [];
+              if (masterDb) {
+                const masterAdmins = await masterDb.collection('users')
+                  .find({ role: 'admin', isDeleted: { $ne: true }, status: 'active' })
+                  .toArray();
+                adminEmails = masterAdmins.map(a => a.email).filter(Boolean);
+              }
+              if (adminEmails.length > 0) {
+                await Emails.OnboardingEmails.whiteLabelProfileCompletedAdminEmail({
+                  adminEmails,
+                  fullName: update_user.fullName || req.tenant.admin_name,
+                  businessName: req.tenant.business_name || update_user.brand_name,
+                  userEmail: update_user.email || req.tenant.admin_email,
+                  subdomain: req.tenant.subdomain || update_user.sub_domain
+                });
+              }
+            } catch (notifyErr) {
+              console.warn('editProfile: Failed sending Super Admin approval notification:', notifyErr.message);
+            }
+          }
+        }
+
         return response.success(null, constants.user.UPDATED_USER, req, res);
       }
 
