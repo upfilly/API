@@ -23,6 +23,120 @@ const { google } = require("googleapis");
 const OAuth2Client = google.auth.OAuth2;
 const stripe = require("stripe")(credentials.PAYMENT_INFO.SECREATKEY);
 const multiTenant = require("../utils/multiTenant");
+const tenantHost = require("../services/tenantHost.service");
+
+/**
+ * Resolve frontend portal base URL for verification redirects.
+ */
+function getVerifyRedirectBase(tenant) {
+  if (tenant && tenant.subdomain) {
+    return tenantHost.buildPortalUrl(tenant, "").replace(/\/$/, "");
+  }
+  return String(credentials.FRONT_WEB_URL || "").replace(/\/$/, "");
+}
+
+/**
+ * Locate the tenant database holding a user ID when a verification link omits ?subdomain=.
+ */
+async function findUserTenantContext(userId) {
+  if (!userId || !ObjectId.isValid(userId)) {
+    return null;
+  }
+
+  const masterDb = await multiTenant.getMasterDb();
+  const tenants = await masterDb
+    .collection("tenants")
+    .find({
+      db_name: { $exists: true, $nin: [null, ""] },
+      isDeleted: { $ne: true },
+    })
+    .project({
+      _id: 1,
+      subdomain: 1,
+      db_name: 1,
+      db_connection_uri: 1,
+      custom_domain: 1,
+      cname_status: 1,
+    })
+    .toArray();
+
+  const userObjectId = new ObjectId(userId);
+  for (const tenant of tenants) {
+    try {
+      const tenantDb = await multiTenant.ensureTenantConnection(
+        tenant.db_name,
+        tenant.db_connection_uri || undefined
+      );
+      const found = await tenantDb
+        .collection("users")
+        .findOne({ _id: userObjectId }, { projection: { _id: 1 } });
+      if (found) {
+        return { tenant, tenantDb };
+      }
+    } catch (err) {
+      if (typeof sails !== "undefined" && sails.log) {
+        sails.log.warn(
+          `verifyUser: skipped tenant lookup '${tenant.db_name}':`,
+          err.message
+        );
+      }
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Mark a resolved user record verified and redirect to the appropriate portal path.
+ */
+async function completeVerifyUser(get_user, id, tenant, res) {
+  if (!get_user) {
+    throw constants.user.INVALID_ID;
+  }
+
+  const resolvedTenant =
+    tenant || (get_user.sub_domain ? { subdomain: get_user.sub_domain } : null);
+  const frontBaseUrl = getVerifyRedirectBase(resolvedTenant);
+
+  if (get_user.isVerified == "Y") {
+    if (get_user.role == "brand") {
+      return res.redirect(`${frontBaseUrl}/dashboard?id=${get_user.id}`);
+    }
+    if (
+      [
+        "affiliate",
+        "team",
+        "customer",
+        "operator",
+        "analyzer",
+        "publisher",
+        "staff",
+      ].includes(get_user.role)
+    ) {
+      return res.redirect(`${frontBaseUrl}`);
+    }
+  }
+
+  const update_user = await Users.updateOne({ id: id }, { isVerified: "Y" });
+  if (!update_user) {
+    throw constants.COMMON.SERVER_ERROR;
+  }
+
+  if (
+    ["brand", "affiliate", "operator", "analyzer", "publisher", "staff"].includes(
+      update_user.role
+    )
+  ) {
+    return res.redirect(`${frontBaseUrl}/dashboard?id=${get_user.id}`);
+  }
+  if (update_user.role == "team") {
+    return res.redirect(`${frontBaseUrl}?id=${get_user.id}`);
+  }
+  if (update_user.role == "customer") {
+    return res.redirect(`${frontBaseUrl}/marketplace`);
+  }
+  return res.redirect(`${frontBaseUrl}`);
+}
 
 function hasCompletedRequiredTenantProfile(user) {
   if (!user) return false;
@@ -582,6 +696,9 @@ module.exports = {
       if (role == "brand") {
         req.body.isVerified = "Y";
       }
+      if (req.tenant && req.tenant.subdomain && !req.body.sub_domain) {
+        req.body.sub_domain = req.tenant.subdomain;
+      }
       //----------saving location------------//
       // if (req.body.lat && req.body.lng) {
       //   req.body.lat = Number(req.body.lat);
@@ -628,6 +745,8 @@ module.exports = {
           email: add_user.email,
           fullName: add_user.fullName,
           id: add_user.id,
+          subdomain:
+            (req.tenant && req.tenant.subdomain) || add_user.sub_domain || "",
         });
 
         return response.success(
@@ -3440,81 +3559,37 @@ module.exports = {
 
   verifyUser: async (req, res) => {
     try {
-      let id = req.param("id");
+      const id = req.param("id");
       if (!id) {
         throw constants.user.ID_REQUIRED;
       }
-      let get_user = await Users.findOne({ id: id });
-      if (!get_user) {
-        throw constants.user.INVALID_ID;
-      }
-      console.log(get_user.role, "get_user.role");
-      if (get_user.isVerified == "Y" && get_user.role == "brand") {
-        console.log("dkhfisdjflsjflsdjfksjdfdslfd");
-        return res.redirect(
-          `${credentials.FRONT_WEB_URL}/dashboard?id=${get_user.id}`
+
+      const directUser = await Users.findOne({ id: id });
+      if (directUser || req.tenant) {
+        return await completeVerifyUser(
+          directUser,
+          id,
+          req.tenant || null,
+          res
         );
-      } else if (get_user.isVerified == "Y" && get_user.role == "affiliate") {
-        console.log("98888888888888888888888888888888888888888888");
-        return res.redirect(`${credentials.FRONT_WEB_URL}`);
-      } else if (get_user.isVerified == "Y" && get_user.role == "team") {
-        return res.redirect(`${credentials.FRONT_WEB_URL}`);
-      } else if (get_user.isVerified == "Y" && get_user.role == "customer") {
-        return res.redirect(`${credentials.FRONT_WEB_URL}`);
-      } else if (get_user.isVerified == "Y" && get_user.role == "operator") {
-        return res.redirect(`${credentials.FRONT_WEB_URL}`);
-      } else if (get_user.isVerified == "Y" && get_user.role == "analyzer") {
-        return res.redirect(`${credentials.FRONT_WEB_URL}`);
-      } else if (get_user.isVerified == "Y" && get_user.role == "publisher") {
-        return res.redirect(`${credentials.FRONT_WEB_URL}`);
-      } else if (get_user.isVerified == "Y" && get_user.role == "staff") {
-        return res.redirect(`${credentials.FRONT_WEB_URL}`);
       }
 
-      update_user = await Users.updateOne({ id: id }, { isVerified: "Y" });
-      if (update_user) {
-        if (update_user && update_user.role == "brand") {
-          // if (update_user.subscription_id != "") {
-          //   return res.redirect(
-          //     `${credentials.FRONT_WEB_URL}/dashboard?id=${get_user.id}`
-          //   );
-          // } else {
-          //   return res.redirect(
-          //     `${credentials.FRONT_WEB_URL}/pricing?id=${get_user.id}`
-          //   );
-          // }
-          return res.redirect(
-            `${credentials.FRONT_WEB_URL}/dashboard?id=${get_user.id}`
-          );
-        } else if (update_user && update_user.role == "affiliate") {
-          return res.redirect(
-            `${credentials.FRONT_WEB_URL}/dashboard?id=${get_user.id}`
-          );
-        } else if (update_user && update_user.role == "team") {
-          return res.redirect(`${credentials.FRONT_WEB_URL}?id=${get_user.id}`);
-        } else if (update_user && update_user.role == "customer") {
-          return res.redirect(`${credentials.FRONT_WEB_URL}/marketplace`);
-        } else if (update_user && update_user.role == "operator") {
-          return res.redirect(
-            `${credentials.FRONT_WEB_URL}/dashboard?id=${get_user.id}`
-          );
-        } else if (update_user && update_user.role == "analyzer") {
-          return res.redirect(
-            `${credentials.FRONT_WEB_URL}/dashboard?id=${get_user.id}`
-          );
-        } else if (update_user && update_user.role == "publisher") {
-          return res.redirect(
-            `${credentials.FRONT_WEB_URL}/dashboard?id=${get_user.id}`
-          );
-        } else if (update_user && update_user.role == "staff") {
-          return res.redirect(
-            `${credentials.FRONT_WEB_URL}/dashboard?id=${get_user.id}`
-          );
-        } else {
-          return res.redirect(`${credentials.FRONT_WEB_URL}`);
-        }
+      const tenantCtx = await findUserTenantContext(id);
+      if (!tenantCtx) {
+        throw constants.user.INVALID_ID;
       }
-      throw constants.COMMON.SERVER_ERROR;
+
+      return await multiTenant.runWithTenant(
+        {
+          tenant: tenantCtx.tenant,
+          dbName: tenantCtx.tenant.db_name,
+          db: tenantCtx.tenantDb,
+        },
+        async () => {
+          const tenantUser = await Users.findOne({ id: id });
+          return completeVerifyUser(tenantUser, id, tenantCtx.tenant, res);
+        }
+      );
     } catch (error) {
       return response.failed(null, `${error}`, req, res);
     }
@@ -3534,6 +3609,10 @@ module.exports = {
             email: get_user.email,
             fullName: get_user.fullName,
             id: get_user.id,
+            subdomain:
+              (req.tenant && req.tenant.subdomain) ||
+              get_user.sub_domain ||
+              "",
           });
         } else {
           throw constants.user.ALREADY_VERIFIED;

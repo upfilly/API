@@ -3,6 +3,7 @@ const credentials = require('../../config/local');
 const Services = require('../services/index');
 const moment = require('moment');
 const tenantHost = require('../services/tenantHost.service');
+const multiTenant = require('../utils/multiTenant');
 
 
 exports.whiteLabelRegistrationSuccess = async (options) => {
@@ -102,6 +103,21 @@ exports.brandVerifyLink = async (options) => {
 exports.userVerifyLink = async (options) => {
     let email = options.email
     let get_user = await Users.findOne({ id: options.id })
+    const activeTenant = multiTenant.getActiveTenant();
+    const subdomain = String(
+        options.subdomain ||
+        (activeTenant && activeTenant.subdomain) ||
+        (get_user && get_user.sub_domain) ||
+        ''
+    ).trim().toLowerCase();
+    const verifyParams = new URLSearchParams({ id: String(options.id) });
+    if (subdomain) {
+        verifyParams.set('subdomain', subdomain);
+    }
+    const verifyUrl = `${credentials.BACK_WEB_URL}/verifyUser?${verifyParams.toString()}`;
+    const recipientName = Services.Utils.title_case(
+        (get_user && get_user.fullName) || options.fullName || 'there'
+    );
 
     message = '';
     message += `
@@ -116,7 +132,7 @@ exports.userVerifyLink = async (options) => {
             text-align: center;  display: -webkit-flex; border: 5px solid #00BAFF; background: #fff; margin: auto;  border-radius: 50%; display: flex; justify-content: center;align-items: center;">
                 <div>
                          <img src="${credentials.BACK_WEB_URL}/images/upfilly.png"style="width:115px; height: 40px; object-fit: contain;">
-                 <h1 style="  margin-bottom: 0px;  margin-top: 10px; font-size: 18px;"><span style="font-weight: 400;color:#373737;">Hi </span>${Services.Utils.title_case(get_user.fullName)}, </h1>
+                 <h1 style="  margin-bottom: 0px;  margin-top: 10px; font-size: 18px;"><span style="font-weight: 400;color:#373737;">Hi </span>${recipientName}, </h1>
                  <p style="margin-top: 0px;    font-size: 14px; color:#373737; margin-bottom: 0;">Just a friendly reminder to verify your email address.
                  </p>
                  </div>
@@ -136,7 +152,7 @@ exports.userVerifyLink = async (options) => {
 <a style="font-size: 12px;    background: #0260A5;
 border: none;
 color: #fff;
-padding: 10px 20px;border-radius: 30px;cursor: pointer;  "href=`+ credentials.BACK_WEB_URL + "/verifyUser?id=" + options.id + `>Verify email address</a>
+padding: 10px 20px;border-radius: 30px;cursor: pointer;  " href="${verifyUrl}">Verify email address</a>
 </div>
 
 <div style="margin-bottom: 2rem;">
