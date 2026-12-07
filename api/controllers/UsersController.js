@@ -5763,6 +5763,9 @@ module.exports = {
   },
   getAllUsers: async (req, res) => {
     try {
+      if (!req.identity || !req.identity.id) {
+        throw constants.user.INVALID_USER;
+      }
       let page = req.param("page") || 1;
       let count = req.param("count") || 10;
       let {

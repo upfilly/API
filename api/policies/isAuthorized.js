@@ -80,6 +80,18 @@ module.exports = async function (req, res, next) {
                 }
             }
 
+            if (!user) {
+                return res.status(401).json({
+                    success: false,
+                    error: {
+                        code: 401,
+                        message: req.tenantDb
+                            ? "User not found in tenant workspace. Please login again."
+                            : "User not found. Please login again or pass x-tenant-domain header for tenant access."
+                    }
+                });
+            }
+
             req.identity = user;
         }
       
