@@ -11,6 +11,11 @@ const db = sails.getDatastore().manager
 const Validations = require("../Validations/index");
 const Services = require('../services/index');
 const ObjectId = require('mongodb').ObjectId;
+const multiTenant = require('../utils/multiTenant');
+
+async function getMasterCategoryDb() {
+    return (await multiTenant.getMasterDb()) || db;
+}
 
 exports.addCommonCategory = async (req, res) => {
     try {
@@ -286,14 +291,15 @@ exports.getAllMainCommonCategory = async (req, res) => {
             $sort: sortquery
         });
         // Pipeline Stages
-        let totalresult = await db.collection('commoncategories').aggregate(pipeline).toArray();
+        const categoryDb = await getMasterCategoryDb();
+        let totalresult = await categoryDb.collection('commoncategories').aggregate(pipeline).toArray();
             pipeline.push({
                 $skip: Number(skipNo)
             });
             pipeline.push({
                 $limit: Number(count)
             });
-          let result =await  db.collection("commoncategories").aggregate(pipeline).toArray()
+          let result = await categoryDb.collection("commoncategories").aggregate(pipeline).toArray()
                 let resData = {
                     total_count: totalresult ? totalresult.length : 0,
                     data: result ? result : [],
@@ -403,14 +409,15 @@ exports.getAllSubsCommonCategory = async (req, res) => {
             $sort: sortquery
         });
         // Pipeline Stages
-        let totalresult=await  db.collection('commoncategories').aggregate(pipeline).toArray();
+        const categoryDb = await getMasterCategoryDb();
+        let totalresult = await categoryDb.collection('commoncategories').aggregate(pipeline).toArray();
             pipeline.push({
                 $skip: Number(skipNo)
             });
             pipeline.push({
                 $limit: Number(count)
             });
-            let result= await db.collection("commoncategories").aggregate(pipeline).toArray();
+            let result = await categoryDb.collection("commoncategories").aggregate(pipeline).toArray();
                 let resData = {
                     total_count: totalresult ? totalresult.length : 0,
                     data: result ? result : [],
@@ -803,15 +810,16 @@ exports.getCategoryWithSub = async (req, res) => {
             }
         });
 
-        // Execute pipeline
-        let totalresult = await db.collection('commoncategories').aggregate(pipeline).toArray();
+        // Execute pipeline against Master (Super Admin) DB
+        const categoryDb = await getMasterCategoryDb();
+        let totalresult = await categoryDb.collection('commoncategories').aggregate(pipeline).toArray();
         pipeline.push({
             $skip: Number(skipNo)
         });
         pipeline.push({
             $limit: Number(count)
         });
-        let result = await db.collection("commoncategories").aggregate(pipeline).toArray();
+        let result = await categoryDb.collection("commoncategories").aggregate(pipeline).toArray();
 
         let resData = {
             total_count: totalresult ? totalresult.length : 0,
@@ -836,15 +844,17 @@ exports.getById = async (req, res) => {
         if (!id) {
             throw constants.COMMON_CATEGORIES.ID_REQUIRED;
         }
-        let get_category = await CommonCategories.findOne({ id: id });
-        // console.log(get_category,"-----get");
-        if (get_category) {
-            if (get_category.parent_id) {
-                let get_maincategory_details = await CommonCategories.findOne({ id: get_category.parent_id });
-                if (get_maincategory_details) {
-                    get_category.main_category_name = get_maincategory_details.name;
+        let get_category = await multiTenant.runWithTenant({ tenant: null, isMaster: true }, async () => {
+            const found = await CommonCategories.findOne({ id: id });
+            if (found && found.parent_id) {
+                const mainCat = await CommonCategories.findOne({ id: found.parent_id });
+                if (mainCat) {
+                    found.main_category_name = mainCat.name;
                 }
             }
+            return found;
+        });
+        if (get_category) {
             return response.success(get_category, constants.COMMON_CATEGORIES.FETCHED, req, res);
         }
         throw constants.COMMON_CATEGORIES.INVALID_ID;
