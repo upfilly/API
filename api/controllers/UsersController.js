@@ -36,6 +36,24 @@ function getVerifyRedirectBase(tenant) {
 }
 
 /**
+ * Block login when a white-label tenant or white-label owner account is rejected.
+ */
+function ensureAccountNotRejected(user, tenant) {
+  const tenantStatus = String((tenant && tenant.request_status) || "")
+    .toLowerCase()
+    .trim();
+  const userStatus = String((user && user.request_status) || "")
+    .toLowerCase()
+    .trim();
+  const isWhiteLabelRole =
+    user &&
+    ["brand", "admin", "white_lable", "white_label"].includes(user.role);
+  if (tenantStatus === "rejected" || (isWhiteLabelRole && userStatus === "rejected")) {
+    throw constants.user.ACCOUNT_REJECTED;
+  }
+}
+
+/**
  * Locate the tenant database holding a user ID when a verification link omits ?subdomain=.
  */
 async function findUserTenantContext(userId) {
@@ -812,6 +830,7 @@ module.exports = {
       if (!isPasswordMatch) {
         throw constants.user.WRONG_PASSWORD;
       } else {
+        ensureAccountNotRejected(user, req.tenant);
         var token = jwt.sign(
           { user_id: user.id, firstName: user.firstName },
           { issuer: "upfilly", subject: user.email, audience: "public" }
@@ -944,9 +963,11 @@ module.exports = {
         allowedSigninRoles.push("admin");
       }
 
+      const cleanEmail = String(req.body.email || "").toLowerCase().trim();
+
       let isUserDeleted = await Users.find({
         where: {
-          email: req.body.email.toLowerCase(),
+          email: cleanEmail,
           isDeleted: true,
           role: {
             in: allowedSigninRoles,
@@ -958,7 +979,7 @@ module.exports = {
       }
       let user = await Users.findOne({
         where: {
-          email: req.body.email.toLowerCase(),
+          email: cleanEmail,
           isDeleted: false,
           role: {
             in: allowedSigninRoles,
@@ -991,6 +1012,8 @@ module.exports = {
         throw constants.user.INVALID_CRED;
       }
       console.log("pass")
+
+      ensureAccountNotRejected(user, req.tenant);
 
       if (user.isVerified == "N") {
         // if user not verified then sent code to verify email
@@ -4184,6 +4207,7 @@ module.exports = {
           "email",
           "role",
           "status",
+          "request_status",
           "isVerified",
           "firstName",
           "lastName",
@@ -4201,6 +4225,8 @@ module.exports = {
       if (get_user && get_user.status == "deactive") {
         throw constants.user.USERNAME_INACTIVE;
       }
+
+      ensureAccountNotRejected(get_user, req.tenant);
 
       if (get_user.role === "users") {
         let superUser = await Users.findOne({
@@ -5374,6 +5400,8 @@ module.exports = {
           throw constants.user.USERNAME_DEACTIVE;
         }
 
+        ensureAccountNotRejected(get_user, req.tenant);
+
         let token = jwt.sign(
           { user_id: get_user.id, firstName: get_user.firstName },
           { issuer: "upfilly", subject: get_user.email, audience: "upfilly" }
@@ -5562,6 +5590,8 @@ module.exports = {
         if (get_user && get_user.status == "deactive") {
           throw constants.user.USERNAME_DEACTIVE;
         }
+
+        ensureAccountNotRejected(get_user, req.tenant);
 
         let token = jwt.sign(
           { user_id: get_user.id, firstName: get_user.firstName },

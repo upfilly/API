@@ -60,6 +60,25 @@ function buildDefaultTenantSettings(tenant, masterSettings) {
   };
 }
 
+function resolveProvisionedPassword(options, tenant) {
+  if (options && options.hashedPassword) {
+    return { hashedPassword: options.hashedPassword, hasExplicitPassword: true };
+  }
+  if (options && options.password) {
+    return {
+      hashedPassword: bcrypt.hashSync(options.password, bcrypt.genSaltSync(10)),
+      hasExplicitPassword: true
+    };
+  }
+  if (tenant && tenant.draft_password) {
+    return { hashedPassword: tenant.draft_password, hasExplicitPassword: true };
+  }
+  return {
+    hashedPassword: bcrypt.hashSync('Upfilly@2026!', bcrypt.genSaltSync(10)),
+    hasExplicitPassword: false
+  };
+}
+
 module.exports = {
   buildDefaultTenantSettings,
 
@@ -108,10 +127,7 @@ module.exports = {
       const resolvedFullName = tenant.admin_name || `${resolvedFirstName} ${resolvedLastName}`.trim();
 
       if (!existingUser && adminEmail) {
-        const hashedPassword = options.hashedPassword
-          || (options.password ? bcrypt.hashSync(options.password, bcrypt.genSaltSync(10)) : null)
-          || tenant.draft_password
-          || bcrypt.hashSync('Upfilly@2026!', bcrypt.genSaltSync(10));
+        const { hashedPassword } = resolveProvisionedPassword(options, tenant);
 
         await tenantDb.collection('users').insertOne({
           firstName: resolvedFirstName,
@@ -133,6 +149,21 @@ module.exports = {
           isDeleted: false
         });
         logInfo(`tenantProvision: Created initial brand admin for '${adminEmail}' in '${dbName}'`);
+      } else if (existingUser && options.syncPassword) {
+        const { hashedPassword, hasExplicitPassword } = resolveProvisionedPassword(options, tenant);
+        if (hasExplicitPassword) {
+          await tenantDb.collection('users').updateOne(
+            { _id: existingUser._id },
+            {
+              $set: {
+                password: hashedPassword,
+                encryptedPassword: hashedPassword,
+                updatedAt: new Date()
+              }
+            }
+          );
+          logInfo(`tenantProvision: Synced onboarding password for '${adminEmail}' in '${dbName}'`);
+        }
       }
 
       // 2b. Seed Stripe BYOK Gateway Settings if provided

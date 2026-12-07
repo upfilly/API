@@ -854,7 +854,9 @@ module.exports = {
       }
 
       const provisionResult = await tenantProvision.provisionTenantDatabase(tenant, {
-        password: password || 'Upfilly@2026!',
+        password: password || null,
+        hashedPassword: !password ? (tenant.draft_password || null) : null,
+        syncPassword: !!password,
         paymentMethodType: paymentMethodType !== undefined ? paymentMethodType : payment_method_type
       });
 

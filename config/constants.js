@@ -12,6 +12,7 @@ module.exports.constants = {
     PASSWORD_REQUIRED: "Password is required",
     UNVERIFIED: "You have not verified your account. Please verify.",
     USERNAME_NOT_APPROVED: "You have not approved by the admin",
+    ACCOUNT_REJECTED: "Your account has been rejected. Please contact support.",
     SUCCESSFULLY_REGISTERED: "Successfully registered",
     SUCCESSFULLY_LOGGEDIN: "Successfully logged in",
     WRONG_USERNAME: "Username does not exists",

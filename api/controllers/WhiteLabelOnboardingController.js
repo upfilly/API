@@ -244,7 +244,7 @@ module.exports = {
 
       let tenantId;
       if (existingTenant) {
-        tenantId = existingTenant.id || existingTenant._id;
+        tenantId = String(existingTenant.id || existingTenant._id);
         if (masterDb) {
           const { ObjectId } = require('mongodb');
           try {
@@ -597,7 +597,8 @@ module.exports = {
       const rawPassword = password || tenant.draft_password_raw || null;
       const provisionResult = await tenantProvision.provisionTenantDatabase(tenant, {
         password: rawPassword,
-        hashedPassword: !rawPassword ? tenant.draft_password : null
+        hashedPassword: !rawPassword ? tenant.draft_password : null,
+        syncPassword: true
       });
 
       // 3. Save Payment Gateway / Stripe BYOK Settings inside the Dedicated Tenant's Database
