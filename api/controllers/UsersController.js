@@ -66,6 +66,156 @@ function buildAuthTokenPayload(user, tenant) {
   return payload;
 }
 
+function formatRegisteredAddress(addr) {
+  if (!addr || typeof addr !== "object") return "";
+  return [addr.line1, addr.line2, addr.city, addr.postal_code, addr.country_code]
+    .map((v) => (v ? String(v).trim() : ""))
+    .filter(Boolean)
+    .join(", ");
+}
+
+/**
+ * Load the latest white-label tenant record from Master DB for a user or request tenant.
+ */
+async function fetchMasterTenantForUser(reqTenant, user) {
+  const subdomain =
+    (reqTenant && reqTenant.subdomain) || (user && user.sub_domain) || "";
+  const tenantId = reqTenant && (reqTenant._id || reqTenant.id);
+  if (!subdomain && !tenantId) return reqTenant || null;
+
+  try {
+    const masterDb = await multiTenant.getMasterDb();
+    if (!masterDb) return reqTenant || null;
+    if (tenantId && ObjectId.isValid(String(tenantId))) {
+      const byId = await masterDb
+        .collection("tenants")
+        .findOne({ _id: new ObjectId(String(tenantId)), isDeleted: { $ne: true } });
+      if (byId) return byId;
+    }
+    if (subdomain) {
+      const bySub = await masterDb.collection("tenants").findOne({
+        subdomain: String(subdomain).toLowerCase().trim(),
+        isDeleted: { $ne: true },
+      });
+      if (bySub) return bySub;
+    }
+  } catch (err) {
+    if (typeof sails !== "undefined" && sails.log) {
+      sails.log.warn("userDetail: failed fetching master tenant:", err.message);
+    }
+  }
+  return reqTenant || null;
+}
+
+/**
+ * Attach white-label address and business details onto a userDetail payload.
+ */
+function attachWhiteLabelDetails(get_user, tenant) {
+  if (!get_user || !tenant) return;
+  const isTenantOwner =
+    ["admin", "brand", "white_lable", "white_label"].includes(get_user.role) ||
+    (tenant.admin_email &&
+      get_user.email &&
+      tenant.admin_email.toLowerCase().trim() === get_user.email.toLowerCase().trim());
+  if (!isTenantOwner) return;
+
+  const regAddr = tenant.registered_address || get_user.white_label_address || null;
+  get_user.registered_address = regAddr;
+  get_user.white_label_address = get_user.white_label_address || regAddr;
+
+  if (!get_user.address && regAddr) {
+    get_user.address = formatRegisteredAddress(regAddr);
+  }
+  if (!get_user.city && regAddr && regAddr.city) get_user.city = regAddr.city;
+  if (!get_user.pincode && regAddr && regAddr.postal_code) {
+    get_user.pincode = regAddr.postal_code;
+  }
+  if (!get_user.country && regAddr && regAddr.country_code) {
+    get_user.country = regAddr.country_code;
+  }
+
+  const portalUrl = tenant.subdomain
+    ? tenantHost.buildPortalUrl(tenant, "").replace(/\/$/, "")
+    : null;
+
+  if (!get_user.company_name) {
+    get_user.company_name = tenant.legal_company_name || tenant.business_name || "";
+  }
+  if (!get_user.legal_company_name && tenant.legal_company_name) {
+    get_user.legal_company_name = tenant.legal_company_name;
+  }
+  if (!get_user.trading_name && tenant.trading_name) {
+    get_user.trading_name = tenant.trading_name;
+  }
+  if (!get_user.company_registration_number && tenant.company_registration_number) {
+    get_user.company_registration_number = tenant.company_registration_number;
+  }
+  if (!get_user.vat_tax_id && tenant.vat_tax_id) {
+    get_user.vat_tax_id = tenant.vat_tax_id;
+  }
+  if (!get_user.taxId && tenant.vat_tax_id) {
+    get_user.taxId = tenant.vat_tax_id;
+  }
+  if (!get_user.billing_email && tenant.billing_email) {
+    get_user.billing_email = tenant.billing_email;
+  }
+  if (!get_user.company_url && tenant.company_website) {
+    get_user.company_url = tenant.company_website;
+  }
+  if (!get_user.company_website && tenant.company_website) {
+    get_user.company_website = tenant.company_website;
+  }
+  if (!get_user.industry && tenant.industry) {
+    get_user.industry = tenant.industry;
+  }
+  if (!get_user.whitelabel_type && tenant.whitelabel_type) {
+    get_user.whitelabel_type = tenant.whitelabel_type;
+  }
+  if (!get_user.tracking_domain && tenant.tracking_domain) {
+    get_user.tracking_domain = tenant.tracking_domain;
+  }
+  if (!get_user.tracking_hostname && tenant.tracking_domain) {
+    get_user.tracking_hostname = tenant.tracking_domain;
+  }
+  if (!get_user.custom_domain && tenant.custom_domain) {
+    get_user.custom_domain = tenant.custom_domain;
+  }
+  if (!get_user.portal_url && portalUrl) {
+    get_user.portal_url = portalUrl;
+  }
+  if (!get_user.tenant_id && (tenant._id || tenant.id)) {
+    get_user.tenant_id = String(tenant._id || tenant.id);
+  }
+
+  get_user.whitelabel_details = {
+    tenant_id: String(tenant._id || tenant.id || ""),
+    business_name: tenant.business_name || "",
+    legal_company_name: tenant.legal_company_name || "",
+    trading_name: tenant.trading_name || "",
+    company_registration_number: tenant.company_registration_number || "",
+    vat_tax_id: tenant.vat_tax_id || "",
+    registered_address: regAddr,
+    billing_email: tenant.billing_email || "",
+    company_website: tenant.company_website || "",
+    industry: tenant.industry || "",
+    whitelabel_type: tenant.whitelabel_type || "merchant",
+    subdomain: tenant.subdomain || "",
+    portal_url: portalUrl,
+    tracking_domain: tenant.tracking_domain || null,
+    tracking_domain_status: tenant.tracking_domain_status || null,
+    custom_domain: tenant.custom_domain || null,
+    cname_status: tenant.cname_status || null,
+    plan_status: tenant.plan_status || null,
+    request_status: tenant.request_status || get_user.request_status || "pending",
+    reason: tenant.reason !== undefined ? tenant.reason : (get_user.reason || null),
+    status: tenant.status || get_user.status || "active",
+    paymentMethodType:
+      tenant.paymentMethodType !== undefined
+        ? tenant.paymentMethodType
+        : (get_user.paymentMethodType || null),
+  };
+}
+
 /**
  * Locate the tenant database holding a user ID when a verification link omits ?subdomain=.
  */
@@ -2922,91 +3072,82 @@ module.exports = {
         throw constants.user.INVALID_ID;
       }
 
-      let listOfOtherUsers = [];
-      let get_user = await Users.findOne({ id: id })
-        .populate("activeUser")
-        .populate("plan_id");
+      const loadAndRespond = async (activeTenant) => {
+        let listOfOtherUsers = [];
+        let get_user = await Users.findOne({ id: id })
+          .populate("activeUser")
+          .populate("plan_id");
 
-      if (get_user) {
+        if (!get_user) {
+          return false;
+        }
+
         if (get_user.addedBy) {
           let addedByData = await Users.findOne({ id: get_user.addedBy });
           get_user.addedByDetail = addedByData;
         }
-        // console.log(get_user.role);
         if (get_user.role === "brand" || get_user.role === "white_lable" || get_user.role === "affiliate") {
-          let active_user = get_user;
-          // get_user = await Users.findOne({id:get_user.addedBy,isDeleted:false});
-          //throw msg here if not exists then throw brand not exists
           await Users.updateOne({ id: get_user.id }, { activeUser: id });
           listOfOtherUsers = await InviteUsers.find({
             addedBy: get_user.id,
             isDeleted: false,
           });
-          let current_user = {};
-
-          current_user.createdAt = get_user.createdAt;
-          current_user.updatedAt = get_user.updatedAt;
-          current_user.id = get_user.id;
-          current_user.firstName = get_user.firstName;
-          current_user.lastName = get_user.lastName;
-          current_user.email = get_user.email;
-          current_user.role = get_user.role;
-          current_user.isDeleted = get_user.isDeleted;
-          current_user.user_id = get_user.id;
-          current_user.addedBy = get_user.addedBy;
-          current_user.updatedBy = get_user.updatedBy;
-          // listOfOtherUsers.push(current_user);
-          // console.log("===========>",listOfOtherUsers);
+          let current_user = {
+            createdAt: get_user.createdAt,
+            updatedAt: get_user.updatedAt,
+            id: get_user.id,
+            firstName: get_user.firstName,
+            lastName: get_user.lastName,
+            email: get_user.email,
+            role: get_user.role,
+            isDeleted: get_user.isDeleted,
+            user_id: get_user.id,
+            addedBy: get_user.addedBy,
+            updatedBy: get_user.updatedBy,
+          };
           get_user.listOfOtherUsers = listOfOtherUsers;
-
           get_user.listOfOtherUsers.push(current_user);
-          // get_user.activeUser = active_user;
         } else {
-          // listOfOtherUsers = await InviteUsers.find({addedBy:get_user.addedBy,isDeleted:false});
           let listOfUsers = await InviteUsers.find({
             email: get_user.email,
             isDeleted: false,
           });
-          // console.log(listOfUsers)
           for (let otherUsers of listOfUsers) {
-            // console.log("=============>",otherUsers);
             let parentUser = await Users.findOne({
               id: otherUsers.addedBy,
               isDeleted: false,
             });
-            let currentparentUser = {};
-            currentparentUser.createdAt = parentUser.createdAt;
-            currentparentUser.updatedAt = parentUser.updatedAt;
-            currentparentUser.id = parentUser.id;
-            currentparentUser.firstName = parentUser.firstName;
-            currentparentUser.lastName = parentUser.lastName;
-            currentparentUser.email = parentUser.email;
-            currentparentUser.role = parentUser.role;
-            currentparentUser.isDeleted = parentUser.isDeleted;
-            currentparentUser.user_id = parentUser.id;
-            currentparentUser.addedBy = parentUser.addedBy;
-            currentparentUser.updatedBy = parentUser.updatedBy;
-
-            listOfOtherUsers.push(currentparentUser);
+            if (parentUser) {
+              listOfOtherUsers.push({
+                createdAt: parentUser.createdAt,
+                updatedAt: parentUser.updatedAt,
+                id: parentUser.id,
+                firstName: parentUser.firstName,
+                lastName: parentUser.lastName,
+                email: parentUser.email,
+                role: parentUser.role,
+                isDeleted: parentUser.isDeleted,
+                user_id: parentUser.id,
+                addedBy: parentUser.addedBy,
+                updatedBy: parentUser.updatedBy,
+              });
+            }
           }
 
-          let current_user = {};
-
-          current_user.createdAt = get_user.createdAt;
-          current_user.updatedAt = get_user.updatedAt;
-          current_user.id = get_user.id;
-          current_user.firstName = get_user.firstName;
-          current_user.lastName = get_user.lastName;
-          current_user.email = get_user.email;
-          current_user.role = get_user.role;
-          current_user.isDeleted = get_user.isDeleted;
-          current_user.user_id = get_user.id;
-          current_user.addedBy = get_user.addedBy;
-          current_user.updatedBy = get_user.updatedBy;
-
+          let current_user = {
+            createdAt: get_user.createdAt,
+            updatedAt: get_user.updatedAt,
+            id: get_user.id,
+            firstName: get_user.firstName,
+            lastName: get_user.lastName,
+            email: get_user.email,
+            role: get_user.role,
+            isDeleted: get_user.isDeleted,
+            user_id: get_user.id,
+            addedBy: get_user.addedBy,
+            updatedBy: get_user.updatedBy,
+          };
           get_user.listOfOtherUsers = listOfOtherUsers ? listOfOtherUsers : [];
-          // get_user.activeUser = req.identity;
-
           get_user.listOfOtherUsers.push(current_user);
         }
 
@@ -3019,52 +3160,42 @@ module.exports = {
           get_user.category_id != "" &&
           get_user.category_id.length > 0
         ) {
-          // console.log(get_user.category_id, "---------get_user.category_id");
           for await (let category of get_user.category_id) {
             let get_category = await CommonCategories.findOne({
               id: category,
             }).select("name");
             if (get_category) {
-              // console.log(get_category, "------------get_category");
-              // get_user.category_name = get_category.name;
               all_category.push(get_category);
             }
           }
         }
-        // sub category data
 
         if (
           get_user &&
           get_user.sub_category_id &&
+          get_user.sub_child_category_id &&
           get_user.sub_child_category_id.length > 0
         ) {
-          // console.log(get_user.category_id, "---------get_user.category_id");
           for await (let category of get_user.sub_category_id) {
             let get_category = await CommonCategories.findOne({
               id: category,
             }).select("name");
             if (get_category) {
-              // console.log(get_category, "------------get_category");
-              // get_user.category_name = get_category.name;
               all_sub_category.push(get_category);
             }
           }
         }
 
-        // sub child categories
         if (
           get_user &&
           get_user.sub_child_category_id &&
           get_user.sub_child_category_id.length > 0
         ) {
-          // console.log(get_user.category_id, "---------get_user.category_id");
           for await (let category of get_user.sub_child_category_id) {
             let get_category = await SubChildCategory.findOne({
               id: category,
             }).select("name");
             if (get_category) {
-              // console.log(get_category, "------------get_category");
-              // get_user.category_name = get_category.name;
               all_sub_child_category.push(get_category);
             }
           }
@@ -3083,7 +3214,6 @@ module.exports = {
             id: get_user.affiliate_group,
           });
           if (get_affiliate_group) {
-            // console.log(get_affiliate_group,"get_affiliate_group");
             get_user.affiliate_group_name = get_affiliate_group.group_name;
           }
         }
@@ -3100,13 +3230,11 @@ module.exports = {
         }
 
         let get_tax = await Tax.findOne({ user_id: get_user.id });
-
         if (get_tax) {
           get_user.tax_detail = get_tax;
         }
 
         let permission_query = {};
-
         if (["affiliate", "brand", "staff", "white_lable"].includes(get_user.role)) {
           permission_query.role = get_user.role;
         } else if (
@@ -3119,7 +3247,7 @@ module.exports = {
               id: get_user.addedBy,
               isDeleted: false,
             });
-            if (get_account_manager_detail.role) {
+            if (get_account_manager_detail && get_account_manager_detail.role) {
               permission_query.role = get_user.role;
               permission_query.account_manager =
                 get_account_manager_detail.role;
@@ -3137,7 +3265,7 @@ module.exports = {
         } else {
           delete get_user.listOfOtherUsers;
         }
-        if (get_user.role === "admin" && !req.tenant) {
+        if (get_user.role === "admin" && !activeTenant) {
           let balance = await Services.StripeServices.retrieve_balance();
           if (balance && balance.available && balance.available[0] && balance.pending && balance.pending[0]) {
             get_user.stripe_account_balance = balance.available[0].amount;
@@ -3151,16 +3279,32 @@ module.exports = {
             isDeleted: false,
           });
         }
-        // if (get_user.role == "affiliate") {
-        //   let get_data = await AffiliateInvite.findOne({ affiliate_id: id, brand_id: brand_id })
-        //   if (get_data) {
-        //     let get_campaign = await Campaign.findOne({ id: get_data.campaign_id })
-        //     get_user.campaign_details = get_campaign
-        //   }
-        // }
 
-        return response.success(get_user, constants.user.FETCHED, req, res);
+        const masterTenant = await fetchMasterTenantForUser(activeTenant, get_user);
+        attachWhiteLabelDetails(get_user, masterTenant);
+
+        response.success(get_user, constants.user.FETCHED, req, res);
+        return true;
+      };
+
+      const handledDirect = await loadAndRespond(req.tenant || null);
+      if (handledDirect) return;
+
+      if (!req.tenant) {
+        const tenantCtx = await findUserTenantContext(id);
+        if (tenantCtx) {
+          const handledTenant = await multiTenant.runWithTenant(
+            {
+              tenant: tenantCtx.tenant,
+              dbName: tenantCtx.tenant.db_name,
+              db: tenantCtx.tenantDb,
+            },
+            () => loadAndRespond(tenantCtx.tenant)
+          );
+          if (handledTenant) return;
+        }
       }
+
       throw constants.user.INVALID_ID;
     } catch (error) {
       console.log(error, "====eer");

@@ -60,6 +60,14 @@ function buildDefaultTenantSettings(tenant, masterSettings) {
   };
 }
 
+function formatTenantAddress(addr) {
+  if (!addr || typeof addr !== 'object') return '';
+  return [addr.line1, addr.line2, addr.city, addr.postal_code, addr.country_code]
+    .map((v) => (v ? String(v).trim() : ''))
+    .filter(Boolean)
+    .join(', ');
+}
+
 function resolveProvisionedPassword(options, tenant) {
   if (options && options.hashedPassword) {
     return { hashedPassword: options.hashedPassword, hasExplicitPassword: true };
@@ -128,12 +136,27 @@ module.exports = {
 
       if (!existingUser && adminEmail) {
         const { hashedPassword } = resolveProvisionedPassword(options, tenant);
+        const regAddr = (tenant && tenant.registered_address && typeof tenant.registered_address === 'object')
+          ? tenant.registered_address
+          : null;
 
         await tenantDb.collection('users').insertOne({
           firstName: resolvedFirstName,
           lastName: resolvedLastName,
           fullName: resolvedFullName,
           brand_name: tenant.business_name,
+          company_name: tenant.legal_company_name || tenant.business_name || '',
+          company_registration_number: tenant.company_registration_number || '',
+          taxId: tenant.vat_tax_id || '',
+          billing_email: tenant.billing_email || adminEmail,
+          company_url: tenant.company_website || '',
+          industry: tenant.industry || '',
+          tracking_hostname: tenant.tracking_domain || '',
+          white_label_address: regAddr,
+          address: formatTenantAddress(regAddr),
+          city: (regAddr && regAddr.city) || '',
+          pincode: (regAddr && regAddr.postal_code) || '',
+          country: (regAddr && regAddr.country_code) || '',
           email: adminEmail,
           password: hashedPassword,
           encryptedPassword: hashedPassword,
