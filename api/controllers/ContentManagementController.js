@@ -4,6 +4,28 @@ const db = sails.getDatastore().manager
 const Validations = require("../Validations/index");
 const Services = require('../services/index');
 const ObjectId = require('mongodb').ObjectId;
+const multiTenant = require('../utils/multiTenant');
+
+async function findMasterContent(query) {
+    const masterDb = await multiTenant.getMasterDb();
+    if (!masterDb) return null;
+
+    const mongoQuery = {};
+    if (query.title) {
+        mongoQuery.title = query.title;
+        mongoQuery.isDeleted = { $ne: true };
+    }
+    if (query.id) {
+        mongoQuery._id = ObjectId.isValid(String(query.id))
+            ? new ObjectId(String(query.id))
+            : query.id;
+    }
+
+    const doc = await masterDb.collection('contentmanagement').findOne(mongoQuery);
+    if (!doc) return null;
+    doc.id = String(doc._id || doc.id);
+    return doc;
+}
 
 
 exports.addContent = async (req, res) => {
@@ -154,23 +176,33 @@ exports.getAllContents = async (req, res) => {
             $sort: sortquery
         });
         // Pipeline Stages
+        const runAggregate = async (targetDb, stages) =>
+            targetDb.collection('contentmanagement').aggregate(stages).toArray();
 
-        let totalresult=await  db.collection('contentmanagement').aggregate(pipeline).toArray();
-            pipeline.push({
-                $skip: Number(skipNo)
-            });
-            pipeline.push({
-                $limit: Number(count)
-            });
-            let result  = await db.collection("contentmanagement").aggregate(pipeline).toArray();
-                let resData = {
-                    data: result ? result : [],
-                    total_count: totalresult ? totalresult.length : 0
-                }
-                if (!req.param('page') && !req.param('count')) {
-                    resData.data = totalresult ? totalresult : [];
-                }
-                return response.success(resData, constants.CONTENT_MANAGEMENT.FETCHED, req, res);
+        let targetDb = db;
+        let totalresult = await runAggregate(targetDb, pipeline);
+        if ((!totalresult || totalresult.length === 0) && req.tenant) {
+            const masterDb = await multiTenant.getMasterDb();
+            if (masterDb) {
+                targetDb = masterDb;
+                totalresult = await runAggregate(targetDb, pipeline);
+            }
+        }
+
+        const pagedPipeline = [
+            ...pipeline,
+            { $skip: Number(skipNo) },
+            { $limit: Number(count) }
+        ];
+        let result = await runAggregate(targetDb, pagedPipeline);
+        let resData = {
+            data: result ? result : [],
+            total_count: totalresult ? totalresult.length : 0
+        }
+        if (!req.param('page') && !req.param('count')) {
+            resData.data = totalresult ? totalresult : [];
+        }
+        return response.success(resData, constants.CONTENT_MANAGEMENT.FETCHED, req, res);
 
     } catch (err) {
         return response.failed(null, `${err}`, req, res);
@@ -221,7 +253,10 @@ exports.getContent = async (req, res) => {
         if (id) {
             query.id = id;
         }
-        const get_content = await ContentManagement.findOne(query);
+        let get_content = await ContentManagement.findOne(query);
+        if (!get_content && req.tenant) {
+            get_content = await findMasterContent(query);
+        }
         if (get_content) {
             return response.success(get_content, constants.CONTENT_MANAGEMENT.FETCHED, req, res);
         }
