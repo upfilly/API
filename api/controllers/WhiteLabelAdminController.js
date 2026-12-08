@@ -19,117 +19,248 @@ const Emails = require('../Emails/index');
 module.exports = {
   /**
    * 1. Dashboard: Overall KPIs and summary stats for White-Label operations
-   * GET /admin/whitelabel/dashboard
+   * GET /admin/whitelabel/dashboard (also aliased at GET /admin/dashboard)
    */
   getDashboardStats: async function (req, res) {
     try {
       const masterDb = await multiTenant.getMasterDb();
+      const { ObjectId } = require('mongodb');
+      const recentLimit = Math.min(
+        50,
+        Math.max(1, parseInt(req.query.limit || req.query.recent_limit, 10) || 10)
+      );
 
-      // Tenant metrics
+      // 1. Tenant metrics & latest registrations
       let totalTenants = 0;
       let activeTenants = 0;
       let suspendedTenants = 0;
       let pendingPaymentTenants = 0;
+      let acceptedTenants = 0;
+      let pendingApprovalTenants = 0;
+      let rejectedTenants = 0;
       let recentTenants = [];
 
       if (masterDb) {
-        totalTenants = await masterDb.collection('tenants').countDocuments({ isDeleted: { $ne: true } });
-        activeTenants = await masterDb.collection('tenants').countDocuments({ status: 'active', isDeleted: { $ne: true } });
-        suspendedTenants = await masterDb.collection('tenants').countDocuments({ status: 'suspended', isDeleted: { $ne: true } });
-        pendingPaymentTenants = await masterDb.collection('tenants').countDocuments({ plan_status: 'pending_payment', isDeleted: { $ne: true } });
-        recentTenants = await masterDb.collection('tenants')
-          .find({ isDeleted: { $ne: true } })
-          .sort({ createdAt: -1 })
-          .limit(5)
-          .toArray();
+        const baseTenantFilter = { isDeleted: { $ne: true } };
+        [
+          totalTenants,
+          activeTenants,
+          suspendedTenants,
+          pendingPaymentTenants,
+          acceptedTenants,
+          pendingApprovalTenants,
+          rejectedTenants,
+          recentTenants
+        ] = await Promise.all([
+          masterDb.collection('tenants').countDocuments(baseTenantFilter),
+          masterDb.collection('tenants').countDocuments({ ...baseTenantFilter, status: 'active' }),
+          masterDb.collection('tenants').countDocuments({ ...baseTenantFilter, status: 'suspended' }),
+          masterDb.collection('tenants').countDocuments({ ...baseTenantFilter, plan_status: 'pending_payment' }),
+          masterDb.collection('tenants').countDocuments({ ...baseTenantFilter, request_status: 'accepted' }),
+          masterDb.collection('tenants').countDocuments({
+            ...baseTenantFilter,
+            $or: [{ request_status: 'pending' }, { request_status: { $exists: false } }, { request_status: null }]
+          }),
+          masterDb.collection('tenants').countDocuments({ ...baseTenantFilter, request_status: 'rejected' }),
+          masterDb.collection('tenants')
+            .find(baseTenantFilter)
+            .sort({ createdAt: -1 })
+            .limit(recentLimit)
+            .toArray()
+        ]);
       } else if (typeof Tenants !== 'undefined') {
         totalTenants = await Tenants.count({ isDeleted: false });
         activeTenants = await Tenants.count({ status: 'active', isDeleted: false });
         suspendedTenants = await Tenants.count({ status: 'suspended', isDeleted: false });
         pendingPaymentTenants = await Tenants.count({ plan_status: 'pending_payment', isDeleted: false });
-        recentTenants = await Tenants.find({ isDeleted: false }).sort('createdAt DESC').limit(5);
+        acceptedTenants = await Tenants.count({ request_status: 'accepted', isDeleted: false });
+        pendingApprovalTenants = await Tenants.count({ request_status: 'pending', isDeleted: false });
+        rejectedTenants = await Tenants.count({ request_status: 'rejected', isDeleted: false });
+        recentTenants = await Tenants.find({ isDeleted: false }).sort('createdAt DESC').limit(recentLimit);
       }
 
-      // Plans metrics (from existing SubscriptionPlans where category: 'white_label')
-      let whiteLabelPlansCount = 0;
-      let whiteLabelPlans = [];
-      if (typeof SubscriptionPlans !== 'undefined') {
-        whiteLabelPlans = await SubscriptionPlans.find({
-          category: 'white_label',
-          isDeleted: false
-        });
-        whiteLabelPlansCount = whiteLabelPlans.length;
+      // 2. Plans, Subscriptions, and Revenue metrics (matching listWhiteLabelSubscriptions/Transactions)
+      const { planMap, planIdCandidates } = await getWhiteLabelPlanLookup(masterDb, ObjectId);
+      const whiteLabelPlansCount = planMap.size;
+
+      const wlRecordOr = [];
+      if (planIdCandidates.length > 0) {
+        wlRecordOr.push({ subscription_plan_id: { $in: planIdCandidates } });
       }
+      wlRecordOr.push({ tenant_id: { $exists: true, $ne: null } });
 
-      const planIds = whiteLabelPlans.map(p => p.id || p._id);
-
-      // Subscriptions metrics (from existing Subscriptions)
+      let totalSubscriptionsCount = 0;
       let activeSubscriptionsCount = 0;
-      if (typeof Subscriptions !== 'undefined' && planIds.length > 0) {
-        activeSubscriptionsCount = await Subscriptions.count({
-          subscription_plan_id: { in: planIds },
-          status: 'active'
-        });
-      }
-
-      // Transactions metrics (from existing Transactions)
       let totalRevenue = 0;
       let recentTransactions = [];
-      if (typeof Transactions !== 'undefined' && planIds.length > 0) {
-        recentTransactions = await Transactions.find({
-          subscription_plan_id: { in: planIds },
-          transaction_status: 'successful'
-        })
-        .populate('user_id')
-        .sort('createdAt DESC')
-        .limit(5);
 
-        const allTransactions = await Transactions.find({
-          subscription_plan_id: { in: planIds },
-          transaction_status: 'successful'
+      if (masterDb) {
+        const wlBaseFilter = {
+          $or: wlRecordOr,
+          isDeleted: { $ne: true }
+        };
+        const successfulStatuses = ['successful', 'succeeded', 'paid', 'SUCCESSFUL', 'SUCCEEDED', 'PAID'];
+        const wlSuccessfulTxnFilter = {
+          $and: [
+            wlBaseFilter,
+            {
+              $or: [
+                { transaction_status: { $in: successfulStatuses } },
+                { status: { $in: successfulStatuses } }
+              ]
+            }
+          ]
+        };
+
+        const [
+          subsCount,
+          activeSubsCount,
+          revenueAgg,
+          rawRecentTxns
+        ] = await Promise.all([
+          masterDb.collection('subscriptions').countDocuments(wlBaseFilter),
+          masterDb.collection('subscriptions').countDocuments({
+            ...wlBaseFilter,
+            status: { $in: ['active', 'trialing', 'ACTIVE', 'TRIALING'] }
+          }),
+          masterDb.collection('transactions').aggregate([
+            { $match: wlSuccessfulTxnFilter },
+            {
+              $group: {
+                _id: null,
+                totalAmount: { $sum: { $toDouble: { $ifNull: ['$amount', 0] } } }
+              }
+            }
+          ]).toArray(),
+          masterDb.collection('transactions')
+            .find(wlSuccessfulTxnFilter)
+            .sort({ createdAt: -1 })
+            .limit(5)
+            .toArray()
+        ]);
+
+        totalSubscriptionsCount = subsCount;
+        activeSubscriptionsCount = activeSubsCount;
+        totalRevenue = revenueAgg.length > 0
+          ? Math.round((Number(revenueAgg[0].totalAmount) || 0) * 100) / 100
+          : 0;
+
+        const { userMap, tenantMap } = await resolveUsersAndTenants(masterDb, rawRecentTxns, ObjectId);
+        recentTransactions = rawRecentTxns.map(t => {
+          const userObj = (t.user_id && typeof t.user_id === 'object' && t.user_id.email)
+            ? t.user_id
+            : (t.user_id ? userMap.get(String(t.user_id)) : null);
+          const tenantObj = t.tenant_id ? tenantMap.get(String(t.tenant_id)) : null;
+
+          return {
+            id: String(t.id || t._id),
+            transaction_id: t.transaction_id || t.stripe_charge_id || t.stripe_checkout_session_id || null,
+            amount: Number(t.amount) || 0,
+            currency: (t.currency || 'USD').toUpperCase(),
+            status: t.transaction_status || t.status || null,
+            user_email: userObj ? userObj.email : (tenantObj ? tenantObj.admin_email : null),
+            user_name: userObj
+              ? (userObj.fullName || userObj.firstName || null)
+              : (tenantObj ? (tenantObj.admin_name || tenantObj.business_name) : null),
+            tenant_subdomain: tenantObj ? tenantObj.subdomain : null,
+            createdAt: t.createdAt
+          };
         });
-
-        totalRevenue = allTransactions.reduce((acc, t) => acc + (Number(t.amount) || 0), 0);
+      } else {
+        const planIds = Array.from(planMap.keys());
+        if (typeof Subscriptions !== 'undefined' && planIds.length > 0) {
+          totalSubscriptionsCount = await Subscriptions.count({ subscription_plan_id: { in: planIds } });
+          activeSubscriptionsCount = await Subscriptions.count({
+            subscription_plan_id: { in: planIds },
+            status: 'active'
+          });
+        }
+        if (typeof Transactions !== 'undefined' && planIds.length > 0) {
+          const allTransactions = await Transactions.find({
+            subscription_plan_id: { in: planIds },
+            transaction_status: 'successful'
+          });
+          totalRevenue = allTransactions.reduce((acc, t) => acc + (Number(t.amount) || 0), 0);
+          const recentTxns = await Transactions.find({
+            subscription_plan_id: { in: planIds },
+            transaction_status: 'successful'
+          })
+            .populate('user_id')
+            .sort('createdAt DESC')
+            .limit(5);
+          recentTransactions = recentTxns.map(t => ({
+            id: String(t.id || t._id),
+            transaction_id: t.transaction_id || t.stripe_charge_id,
+            amount: Number(t.amount) || 0,
+            currency: (t.currency || 'USD').toUpperCase(),
+            status: t.transaction_status,
+            user_email: t.user_id ? t.user_id.email : null,
+            user_name: t.user_id ? (t.user_id.fullName || t.user_id.firstName) : null,
+            createdAt: t.createdAt
+          }));
+        }
       }
+
+      const baseDomain = tenantHost.getPrimaryBaseDomain();
+      const formattedRecentTenants = recentTenants.map(t => {
+        const portalUrl = tenantHost.buildPortalUrl(t, '').replace(/\/$/, '');
+        return {
+          id: String(t.id || t._id),
+          business_name: t.business_name,
+          admin_name: t.admin_name || `${t.first_name || ''} ${t.last_name || ''}`.trim() || null,
+          admin_email: t.admin_email,
+          subdomain: t.subdomain,
+          domain: `${t.subdomain}.${baseDomain}`,
+          portal_url: portalUrl,
+          whitelabel_type: t.whitelabel_type || t.role || 'merchant',
+          role: t.whitelabel_type || t.role || 'merchant',
+          plan_status: t.plan_status || 'pending_payment',
+          status: t.status || 'active',
+          request_status: t.request_status || 'pending',
+          onboarding_step: t.onboarding_step || 'step_a',
+          paymentMethodType: t.paymentMethodType || null,
+          createdAt: t.createdAt,
+          updatedAt: t.updatedAt
+        };
+      });
 
       return res.status(200).json({
         success: true,
         code: 200,
         message: 'White-Label dashboard statistics fetched successfully',
         data: {
+          total_tenants: totalTenants,
+          active_tenants: activeTenants,
+          suspended_tenants: suspendedTenants,
+          pending_payment_tenants: pendingPaymentTenants,
+          accepted_tenants: acceptedTenants,
+          pending_approval_tenants: pendingApprovalTenants,
+          rejected_tenants: rejectedTenants,
+          total_subscriptions: totalSubscriptionsCount,
+          active_subscriptions: activeSubscriptionsCount,
+          total_revenue: totalRevenue,
+          currency: 'USD',
+          latest_registrations: formattedRecentTenants,
+          recent_registrations: formattedRecentTenants,
           tenants: {
             total: totalTenants,
             active: activeTenants,
             suspended: suspendedTenants,
             pending_payment: pendingPaymentTenants,
-            recent: recentTenants.map(t => ({
-              id: t.id || t._id,
-              business_name: t.business_name,
-              subdomain: t.subdomain,
-              domain: `${t.subdomain}.${tenantHost.getPrimaryBaseDomain()}`,
-              admin_email: t.admin_email,
-              plan_status: t.plan_status,
-              status: t.status,
-              createdAt: t.createdAt
-            }))
+            accepted: acceptedTenants,
+            pending_approval: pendingApprovalTenants,
+            rejected: rejectedTenants,
+            recent: formattedRecentTenants
           },
           subscriptions: {
+            total: totalSubscriptionsCount,
             active_count: activeSubscriptionsCount,
             plans_count: whiteLabelPlansCount
           },
           revenue: {
             total_revenue: totalRevenue,
             currency: 'USD',
-            recent_transactions: recentTransactions.map(t => ({
-              id: t.id || t._id,
-              transaction_id: t.transaction_id || t.stripe_charge_id,
-              amount: t.amount,
-              currency: t.currency || 'USD',
-              status: t.transaction_status,
-              user_email: t.user_id ? t.user_id.email : null,
-              user_name: t.user_id ? (t.user_id.fullName || t.user_id.firstName) : null,
-              createdAt: t.createdAt
-            }))
+            recent_transactions: recentTransactions
           }
         }
       });

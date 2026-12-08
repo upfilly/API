@@ -44,6 +44,7 @@ module.exports.routes = {
   /**
    * Super Admin White-Label Management Tab Endpoints
    */
+  "get /admin/dashboard": "WhiteLabelAdminController.getDashboardStats",
   "get /admin/whitelabel/dashboard": "WhiteLabelAdminController.getDashboardStats",
   "get /admin/whitelabel/tenants": "WhiteLabelAdminController.listTenants",
   "get /admin/whitelabel/tenant/:id": "WhiteLabelAdminController.getTenantDetails",
