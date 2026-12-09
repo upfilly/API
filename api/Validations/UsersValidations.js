@@ -1,6 +1,24 @@
 const Joi = require('joi');
 const Validate = require('./Validate').validate;
 
+const affiliatePaymentMethodSchema = Joi.alternatives().try(
+    Joi.array().items(Joi.string().valid("bank_transfer", "paypal")),
+    Joi.string().valid("bank_transfer", "paypal", "both", "")
+).optional().allow(null);
+
+const bankDetailsSchema = Joi.object({
+    account_holder_name: Joi.string().optional().allow("", null),
+    bank_name: Joi.string().optional().allow("", null),
+    account_number: Joi.string().optional().allow("", null),
+    ifsc_code: Joi.string().optional().allow("", null),
+    swift_bic_code: Joi.string().optional().allow("", null),
+    branch_name: Joi.string().optional().allow("", null),
+}).optional().allow(null);
+
+const paypalDetailsSchema = Joi.object({
+    paypal_email: Joi.string().trim().email().optional().allow("", null),
+}).optional().allow(null);
+
 exports.register = async (req, res, next) => {
 
     const schema = Joi.object({
@@ -60,6 +78,9 @@ exports.register = async (req, res, next) => {
         campaign_unique_id: Joi.string().optional().allow(""),
         payment_method: Joi.string().optional(),
         paymentMethodType: Joi.string().optional().allow("", null),
+        affiliate_payment_method: affiliatePaymentMethodSchema,
+        bank_details: bankDetailsSchema,
+        paypal_details: paypalDetailsSchema,
         device_token: Joi.string().optional().allow(""),
         referral_code: Joi.string().optional().allow(""),
         propertyType: Joi.array().optional().allow(null),
@@ -139,6 +160,9 @@ exports.registerBrandWithPlan = async (req, res, next) => {
         campaign_unique_id: Joi.string().optional().allow(""),
         payment_method: Joi.string().optional(),
         paymentMethodType: Joi.string().optional().allow("", null),
+        affiliate_payment_method: affiliatePaymentMethodSchema,
+        bank_details: bankDetailsSchema,
+        paypal_details: paypalDetailsSchema,
         device_token: Joi.string().optional().allow(""),
         referral_code: Joi.string().optional().allow(""),
         plan_id: Joi.string().required(),
@@ -263,6 +287,9 @@ exports.addUser = async (req, res, next) => {
         billing_frequency: Joi.string().optional(),
         payment_method: Joi.string().optional(),
         paymentMethodType: Joi.string().optional().allow("", null),
+        affiliate_payment_method: affiliatePaymentMethodSchema,
+        bank_details: bankDetailsSchema,
+        paypal_details: paypalDetailsSchema,
         tax_detail: Joi.string().optional().allow(""),
         default_invoice_setting: Joi.string().optional(),
         title: Joi.string().optional(),
@@ -401,6 +428,9 @@ exports.editProfile = async (req, res, next) => {
         billing_frequency: Joi.string().optional(),
         payment_method: Joi.string().optional(),
         paymentMethodType: Joi.string().optional().allow("", null),
+        affiliate_payment_method: affiliatePaymentMethodSchema,
+        bank_details: bankDetailsSchema,
+        paypal_details: paypalDetailsSchema,
         tax_detail: Joi.string().optional().allow(""),
         default_invoice_setting: Joi.string().optional(),
         title: Joi.string().optional(),

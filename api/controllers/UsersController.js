@@ -395,6 +395,59 @@ async function resolveMasterCategoryList(ids, collectionName, fallbackModel) {
   return results.filter(Boolean);
 }
 
+/**
+ * Normalize affiliate payment method selection and payout details.
+ */
+function normalizeAffiliatePaymentFields(body) {
+  if (!body || typeof body !== "object") return;
+
+  if (body.affiliate_payment_method !== undefined) {
+    let rawMethods = body.affiliate_payment_method;
+    if (typeof rawMethods === "string") {
+      const norm = rawMethods.toLowerCase().trim();
+      if (norm === "both") {
+        rawMethods = ["bank_transfer", "paypal"];
+      } else if (norm) {
+        rawMethods = norm.split(",").map((s) => s.trim()).filter(Boolean);
+      } else {
+        rawMethods = [];
+      }
+    }
+    if (Array.isArray(rawMethods)) {
+      const allowed = new Set(["bank_transfer", "paypal"]);
+      body.affiliate_payment_method = Array.from(
+        new Set(
+          rawMethods
+            .map((m) => String(m || "").toLowerCase().trim())
+            .filter((m) => allowed.has(m))
+        )
+      );
+    }
+  }
+
+  if (body.paypal_details && typeof body.paypal_details === "object") {
+    const cleanEmail = body.paypal_details.paypal_email
+      ? String(body.paypal_details.paypal_email).trim()
+      : "";
+    body.paypal_details = { paypal_email: cleanEmail };
+    if (cleanEmail && body.paypal_email === undefined) {
+      body.paypal_email = cleanEmail;
+    }
+  }
+
+  if (body.bank_details && typeof body.bank_details === "object") {
+    const b = body.bank_details;
+    body.bank_details = {
+      account_holder_name: b.account_holder_name ? String(b.account_holder_name).trim() : "",
+      bank_name: b.bank_name ? String(b.bank_name).trim() : "",
+      account_number: b.account_number ? String(b.account_number).trim() : "",
+      ifsc_code: b.ifsc_code ? String(b.ifsc_code).trim() : "",
+      swift_bic_code: b.swift_bic_code ? String(b.swift_bic_code).trim() : "",
+      branch_name: b.branch_name ? String(b.branch_name).trim() : "",
+    };
+  }
+}
+
 function formatRegisteredAddress(addr) {
   if (!addr || typeof addr !== "object") return "";
   return [addr.line1, addr.line2, addr.city, addr.postal_code, addr.country_code]
@@ -817,6 +870,7 @@ module.exports = {
       if (req.body.email) {
         req.body.email = email.toLowerCase();
       }
+      normalizeAffiliatePaymentFields(req.body);
 
       if (req.body.brand_name) {
         req.body.brand_name = brand_name.toLowerCase();
@@ -1197,6 +1251,7 @@ module.exports = {
       if (req.body.email) {
         req.body.email = email.toLowerCase();
       }
+      normalizeAffiliatePaymentFields(req.body);
 
       if (req.body.brand_name) {
         req.body.brand_name = brand_name.toLowerCase();
@@ -2212,6 +2267,9 @@ module.exports = {
           logo1 : "$logo1",
           affiliateSignupText : "$affiliateSignupText",
           payout_amount : "$payout_amount",
+          affiliate_payment_method: "$affiliate_payment_method",
+          bank_details: "$bank_details",
+          paypal_details: "$paypal_details",
 
         },
       };
@@ -2624,6 +2682,9 @@ module.exports = {
           logo1 : "$logo1",
           affiliateSignupText : "$affiliateSignupText",
           payout_amount : "$payout_amount",
+          affiliate_payment_method: "$affiliate_payment_method",
+          bank_details: "$bank_details",
+          paypal_details: "$paypal_details",
         },
       };
       pipeline.push(projection);
@@ -2880,6 +2941,9 @@ module.exports = {
           logo1 : "$logo1",
           affiliateSignupText : "$affiliateSignupText",
           payout_amount : "$payout_amount",
+          affiliate_payment_method: "$affiliate_payment_method",
+          bank_details: "$bank_details",
+          paypal_details: "$paypal_details",
         },
       };
       pipeline.push(projection);
@@ -3996,6 +4060,7 @@ module.exports = {
       }
 
       req.body.updatedBy = req.identity.id;
+      normalizeAffiliatePaymentFields(req.body);
 
       /**Creating fullName of User using firstName and lastName */
       if (req.body.firstName && req.body.lastName) {
@@ -4267,6 +4332,7 @@ module.exports = {
       if (req.body.email) {
         req.body.email = req.body.email.toLowerCase();
       }
+      normalizeAffiliatePaymentFields(req.body);
 
       let query = {};
       query.isDeleted = false;
@@ -5604,6 +5670,7 @@ module.exports = {
       }
 
       req.body.updatedBy = req.identity.id;
+      normalizeAffiliatePaymentFields(req.body);
       let update_user = await Users.updateOne({ id: req.body.id }, req.body);
       if (update_user) {
         return response.success(null, constants.user.UPDATED_USER, req, res);
@@ -6432,6 +6499,9 @@ module.exports = {
           defaultCurrency: "$defaultCurrency",
           propertyType: "$propertyType",
           userName: "$userName",
+          affiliate_payment_method: "$affiliate_payment_method",
+          bank_details: "$bank_details",
+          paypal_details: "$paypal_details",
         },
       };
       pipeline.push(projection);
@@ -6821,6 +6891,7 @@ module.exports = {
       if (req.body.email) {
         req.body.email = email.toLowerCase();
       }
+      normalizeAffiliatePaymentFields(req.body);
 
       if (req.body.brand_name) {
         req.body.brand_name = brand_name.toLowerCase();

@@ -197,6 +197,9 @@ module.exports = {
     campaign_unique_id: { type: "string" },
 
     //Affiliate bank details
+    affiliate_payment_method: { type: 'json', defaultsTo: [] },
+    bank_details: { type: 'json' },
+    paypal_details: { type: 'json' },
     accountholder_name: { type: "string" },
     routing_number: { type: "string" },
     ssn_number: { type: "string" },
