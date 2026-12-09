@@ -19,38 +19,37 @@ exports.compare_array_of_strings = (array1, array2) => {
     });
 };
 exports.compare_objects = (newObj, oldObj) => {
+    if (!this.isObject(newObj)) {
+        return false;
+    }
 
-    // console.log(newObj, '====newObj');
-    // console.log(oldObj, '====oldObj');
+    const safeNew = { ...newObj };
+    const safeOld = this.isObject(oldObj) ? { ...oldObj } : {};
 
-    delete newObj.createdAt;
-    delete newObj.updatedAt;
-    delete newObj.location;
-    delete oldObj.createdAt;
-    delete oldObj.updatedAt;
-    delete oldObj.location;
+    delete safeNew.createdAt;
+    delete safeNew.updatedAt;
+    delete safeNew.location;
+    delete safeOld.createdAt;
+    delete safeOld.updatedAt;
+    delete safeOld.location;
 
-
-    if (Object.keys(oldObj).length == 0 && Object.keys(newObj).length > 0) {
-        return newObj;
+    if (Object.keys(safeOld).length == 0 && Object.keys(safeNew).length > 0) {
+        return safeNew;
     }
 
     let diff = {};
-    for (const key in newObj) {
-        if (this.isValue(newObj[key]) && this.isValue(newObj[key]) && oldObj[key] != newObj[key]) {
-            diff[key] = newObj[key];
-            // console.log( diff[key], '======',  newObj[key]);
-        }
-
-        if (this.isArray(newObj[key]) && this.isArray(oldObj[key])) {
-            is_same = this.compare_array_of_strings(newObj[key], oldObj[key]);
-            if (!is_same) {
-                diff[key] = newObj[key];
+    for (const key in safeNew) {
+        if (this.isValue(safeNew[key]) && safeOld[key] != safeNew[key]) {
+            diff[key] = safeNew[key];
+        } else if (this.isArray(safeNew[key])) {
+            if (!this.isArray(safeOld[key]) || !this.compare_array_of_strings(safeNew[key], safeOld[key])) {
+                diff[key] = safeNew[key];
             }
-        }
-
-        if (this.isObject(newObj[key])) {
-            diff[key] = this.compare_objects(newObj[key], oldObj[key])
+        } else if (this.isObject(safeNew[key])) {
+            const nestedDiff = this.compare_objects(safeNew[key], safeOld[key]);
+            if (nestedDiff) {
+                diff[key] = nestedDiff;
+            }
         }
     }
 
@@ -62,17 +61,15 @@ exports.compare_objects = (newObj, oldObj) => {
 };
 
 exports.create_audit_trial = async (user_id, module, type, newObj, oldObj) => {
-    // console.log("----in audit");
     let get_changes = await this.compare_objects(newObj, oldObj);
-    if(Object.keys(get_changes).length > 0){
-        let add_audit_trial = await AuditTrials.create({
+    if (get_changes && Object.keys(get_changes).length > 0) {
+        await AuditTrials.create({
             user_id : user_id,
             module : module,
             type : type,
             data : get_changes,
-            old_data: oldObj,
-            changed_id : newObj.id
-        }); 
-        // console.log(add_audit_trial,"-----------add_audit_trial");
+            old_data: oldObj || {},
+            changed_id : newObj && newObj.id
+        });
     }
 }

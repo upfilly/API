@@ -4210,14 +4210,15 @@ module.exports = {
           let get_all_admin = await Services.UserServices.get_users_with_role([
             "admin",
           ]);
-          let get_account_manager = get_all_admin[0].id;
+          let get_account_manager =
+            (get_all_admin && get_all_admin[0] && get_all_admin[0].id) || null;
           await Services.activityHistoryServices.create_activity_history(
             req.identity.id,
             "users",
             "updated",
             update_user,
             get_user,
-            get_account_manager ? get_account_manager : null
+            get_account_manager
           );
         }
 
