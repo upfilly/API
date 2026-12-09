@@ -2540,24 +2540,48 @@ exports.change_status_affiliateInvite = (options) => {
 
 
 exports.changeRequestStatus = async (options) => {
-    var status = options.status;
-    var reason = options.reason;
-    var get_user = await Users.findOne({ id: options.id })
-    var email = get_user.email;
+    const status = String(options.status || '').toLowerCase().trim();
+    const reason = options.reason ? String(options.reason).trim() : '';
+    const get_user = await Users.findOne({ id: options.id });
+    if (!get_user || !get_user.email) return;
 
-    let get_admin = await Users.find({ role: "admin", isDeleted: false });
+    const email = get_user.email;
+    const get_admin = await Users.find({ role: "admin", isDeleted: false });
+    const activeTenant = multiTenant.getActiveTenant();
+    const approverRaw =
+        (activeTenant && (activeTenant.business_name || activeTenant.admin_name)) ||
+        (get_admin && get_admin[0] && (get_admin[0].brand_name || get_admin[0].fullName || get_admin[0].firstName)) ||
+        'Brand Admin';
+    const approverName = Services.Utils.title_case(approverRaw);
+    const recipientName = Services.Utils.title_case(
+        get_user.fullName || `${get_user.firstName || ''} ${get_user.lastName || ''}`.trim() || 'there'
+    );
 
-    // let name_variable = (await Services.Utils.get_first_letter_from_each_word(get_user ? get_user.fullName : ""));
+    const resolvedTenant = activeTenant || (options.subdomain || get_user.sub_domain
+        ? { subdomain: options.subdomain || get_user.sub_domain }
+        : null);
+    const loginUrl = resolvedTenant
+        ? tenantHost.buildPortalUrl(resolvedTenant, '/login')
+        : String(credentials.FRONT_WEB_URL || '').replace(/\/+$/, '');
+
+    const isRejected = status === 'rejected';
     let matter;
-    if (status == 'rejected') {
-        matter = `Regret to inform you that the request you have sent to ${Services.Utils.title_case(get_admin[0].fullName)} is rejected.
-          <br><br>
-          <b> Reason : </b>${reason} <br><br>Better luck for the next time. Thanks for the business.`
+    if (isRejected) {
+        matter = `Regret to inform you that your affiliate registration request with ${approverName} has been rejected.` +
+            (reason ? `<br><br><b>Reason:</b> ${reason}` : '') +
+            `<br><br>Better luck next time. Thanks for your interest.`;
     } else {
-        matter = `Congratulations,<br> The request you have sent to ${Services.Utils.title_case(get_admin[0].fullName)} has been accepted. We wish good luck for the future venture. Thanks for your business.`
+        matter = `Congratulations,<br>Your affiliate registration request with ${approverName} has been accepted. We wish you good luck in your future venture. Thanks for your business.` +
+            (reason ? `<br><br><b>Note:</b> ${reason}` : '');
     }
-    message = '';
-    message += `
+
+    const ctaHtml = isRejected
+        ? ''
+        : `<div style="margin: 2rem 0px;">
+  <a style="font-size: 12px; background: #0260A5; border: none; color: #fff; padding: 10px 20px; border-radius: 30px; cursor: pointer; text-decoration: none;" href="${loginUrl}">Login into your account</a>
+  </div>`;
+
+    const message = `
      <body style="font-family: sans-serif;">
   
      <div style="width:600px;margin: auto;margin-top: 2rem;box-shadow: 0px 0px 20px -15px #000;position: relative;">
@@ -2568,28 +2592,23 @@ exports.changeRequestStatus = async (options) => {
              <div style=" width: 225px; height: 225px;  box-shadow: 10px 4px 3px 0px #0000000d; padding: 1rem;
              text-align: center;  display: -webkit-flex; border: 5px solid #00BAFF; background: #fff; margin: auto;  border-radius: 50%; display: flex; justify-content: center;align-items: center;">
                  <div>
-                          <img src="${credentials.BACK_WEB_URL}/images/upfilly.png"style="width:115px; height: 40px; object-fit: contain;">
-                  <h1 style="  margin-bottom: 0px;  margin-top: 10px; font-size: 18px;"><span style="font-weight: 400;color:#373737;">Hi </span>${get_user.fullName},</h1>
-                  <p style="margin-top: 0px;    font-size: 14px; color:#373737; margin-bottom: 0;">This is an notification email to let you know about account registration request.
+                          <img src="${credentials.BACK_WEB_URL}/images/upfilly.png" style="width:115px; height: 40px; object-fit: contain;">
+                  <h1 style="  margin-bottom: 0px;  margin-top: 10px; font-size: 18px;"><span style="font-weight: 400;color:#373737;">Hi </span>${recipientName},</h1>
+                  <p style="margin-top: 0px;    font-size: 14px; color:#373737; margin-bottom: 0;">This is a notification email regarding your affiliate registration request.
                   </p>
                   </div>
                   </div>
                   </div>
-                  <div style="max-width: 308px; margin: auto; padding-bottom: 2rem;">
+                  <div style="max-width: 340px; margin: auto; padding-bottom: 2rem;">
       <img src="${credentials.BACK_WEB_URL}/images/Daco.png" style="width: 60px;margin-top: 2rem;">
      <p style="margin-bottom: 8px;color: #747474;font-size: 13px;    line-height: 18px; ">${matter}</p>
-  <div style="margin: 2rem 0px;">
-  <a style="font-size: 12px;    background: #0260A5;
-  border: none;
-  color: #fff;
-  padding: 10px 20px;border-radius: 30px;cursor: pointer;  "href=`+ credentials.FRONT_WEB_URL + `>Login into your account</a>
-  </div>
+  ${ctaHtml}
   
   <div style="margin-bottom: 2rem;">
-    <span  > <img src="${credentials.BACK_WEB_URL}/images/Image1.png"style="width: 40px;"></span>
-     <span ><img src="${credentials.BACK_WEB_URL}/images/Image2.png"style="width: 40px;"></span>
-         <span ><img src="${credentials.BACK_WEB_URL}/images/Image3.png"style="width: 40px;"></span>
-             <span ><img src="${credentials.BACK_WEB_URL}/images/Image4.png"style="width: 40px;"></span>
+    <span  > <img src="${credentials.BACK_WEB_URL}/images/Image1.png" style="width: 40px;"></span>
+     <span ><img src="${credentials.BACK_WEB_URL}/images/Image2.png" style="width: 40px;"></span>
+         <span ><img src="${credentials.BACK_WEB_URL}/images/Image3.png" style="width: 40px;"></span>
+             <span ><img src="${credentials.BACK_WEB_URL}/images/Image4.png" style="width: 40px;"></span>
   </div>
   
              <p style="color: #626262;font-size: 11px;margin-bottom: 0px;">Copyright © ${new Date().getFullYear()}</p>
@@ -2598,10 +2617,12 @@ exports.changeRequestStatus = async (options) => {
        
      </div>
   </body>
-  
-  `
+  `;
 
-    await SmtpController.sendEmail(email, 'Account Registration Request', message)
+    const subject = isRejected
+        ? 'Affiliate Account Request Rejected'
+        : 'Affiliate Account Request Approved';
+    await SmtpController.sendEmail(email, subject, message);
 };
 
 exports.whiteLabelRequestStatusEmail = async (options) => {

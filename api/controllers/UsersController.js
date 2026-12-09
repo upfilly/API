@@ -6353,37 +6353,84 @@ module.exports = {
 
   //This api is used in admin side because now affiliate and brand request is sent to admin
   updateRequestStatus: async (req, res) => {
-    console.log("alpha");
     try {
-      var id = req.param("id");
-      var status = req.param("status");
-      var reason = req.body.reason;
+      const callerRole = String((req.identity && req.identity.role) || "").toLowerCase();
+      if (!["admin", "brand", "white_lable", "white_label", "team", "staff"].includes(callerRole)) {
+        return res.status(403).json({
+          success: false,
+          error: { code: 403, message: constants.COMMON.UNAUTHORIZED },
+        });
+      }
+
+      const id = req.param("id");
+      const rawStatus =
+        req.param("request_status") !== undefined
+          ? req.param("request_status")
+          : req.param("status");
+      const reason =
+        req.body && req.body.reason !== undefined
+          ? req.body.reason
+          : req.param("reason");
 
       if (!id) {
         throw constants.user.ID_REQUIRED;
       }
 
-      let updateStatus = await Users.updateOne(
-        { id: id },
-        { request_status: status, reason: reason }
-      );
-      if (updateStatus) {
-        let email_payload = {
-          id: updateStatus.id,
-          reason: updateStatus.reason,
-          status: updateStatus.request_status,
-        };
+      const norm = String(rawStatus || "").toLowerCase().trim();
+      let normalizedStatus = null;
+      if (["accepted", "accept", "approved", "approve"].includes(norm)) {
+        normalizedStatus = "accepted";
+      } else if (["rejected", "reject"].includes(norm)) {
+        normalizedStatus = "rejected";
+      } else if (norm === "pending") {
+        normalizedStatus = "pending";
+      }
 
-        await Emails.OnboardingEmails.changeRequestStatus(email_payload);
+      if (!normalizedStatus) {
+        throw "status must be 'accepted' (or 'approved'), 'rejected', or 'pending'.";
+      }
 
-        if (status === "accepted") {
-          let allPublicCampaigns = await Campaign.find({
-            isDeleted: false,
-            access_type: "public",
+      const updateFields = { request_status: normalizedStatus };
+      if (reason !== undefined) {
+        updateFields.reason = reason ? String(reason).trim() : null;
+      }
+
+      const updateStatus = await Users.updateOne({ id: id }, updateFields);
+      if (!updateStatus) {
+        throw constants.user.INVALID_ID;
+      }
+
+      let emailSent = false;
+      if (["accepted", "rejected"].includes(normalizedStatus)) {
+        try {
+          await Emails.OnboardingEmails.changeRequestStatus({
+            id: updateStatus.id,
+            reason: updateFields.reason !== undefined ? updateFields.reason : updateStatus.reason,
+            status: updateStatus.request_status,
+            subdomain: (req.tenant && req.tenant.subdomain) || updateStatus.sub_domain || "",
           });
-          if (allPublicCampaigns && allPublicCampaigns.length > 0) {
-            let createPPCampaignsPromises = allPublicCampaigns.map(
-              (campaign) => {
+          emailSent = true;
+        } catch (emailErr) {
+          if (typeof sails !== "undefined" && sails.log) {
+            sails.log.warn("updateRequestStatus: failed sending email:", emailErr.message);
+          }
+        }
+      }
+
+      if (normalizedStatus === "accepted") {
+        const allPublicCampaigns = await Campaign.find({
+          isDeleted: false,
+          access_type: "public",
+        });
+        if (allPublicCampaigns && allPublicCampaigns.length > 0) {
+          await Promise.all(
+            allPublicCampaigns.map(async (campaign) => {
+              const existingAssoc = await BrandAffiliateAssociation.findOne({
+                affiliate_id: id,
+                campaign_id: campaign.id,
+                brand_id: campaign.brand_id,
+              });
+              if (!existingAssoc) {
                 return BrandAffiliateAssociation.create({
                   affiliate_id: id,
                   campaign_id: campaign.id,
@@ -6391,22 +6438,21 @@ module.exports = {
                   addedBy: req.identity.id,
                 });
               }
-            );
-            await Promise.all(createPPCampaignsPromises);
-          }
+            })
+          );
         }
-
-        return res.status(200).json({
-          success: true,
-          message: `Request ${updateStatus.request_status} successfully`,
-          data: updateStatus,
-        });
       }
-      throw constants.user.INVALID_ID;
+
+      return res.status(200).json({
+        success: true,
+        message: `Request ${updateStatus.request_status} successfully`,
+        email_sent: emailSent,
+        data: updateStatus,
+      });
     } catch (err) {
       return res.status(400).json({
         success: false,
-        error: { message: err },
+        error: { message: `${err}` },
       });
     }
   },

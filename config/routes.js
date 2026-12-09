@@ -113,6 +113,7 @@ module.exports.routes = {
     "UsersController.googleLoginAuthentication",
   "post /google/login": "UsersController.googleLogin",
   "put /user/account-request-status": "UsersController.updateRequestStatus",
+  "put /affiliate/approval": "UsersController.updateRequestStatus",
   "post /register/brand": "UsersController.registerBrandWithPlan",
   "get/affiliate/detail": "UsersController.affiliateDetail",
   "get /userName/list": "UsersController.getAllUserName",
