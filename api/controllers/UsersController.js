@@ -134,6 +134,23 @@ function attachWhiteLabelDetails(get_user, tenant) {
     get_user.country = regAddr.country_code;
   }
 
+  const resolvedPhone =
+    get_user.mobileNo ||
+    get_user.phone ||
+    get_user.work_phone ||
+    tenant.mobileNo ||
+    tenant.phone ||
+    "";
+  if (!get_user.mobileNo && resolvedPhone) {
+    get_user.mobileNo = resolvedPhone;
+  }
+  if (!get_user.phone && resolvedPhone) {
+    get_user.phone = resolvedPhone;
+  }
+  if (!get_user.dialCode && tenant.dialCode) {
+    get_user.dialCode = tenant.dialCode;
+  }
+
   const portalUrl = tenant.subdomain
     ? tenantHost.buildPortalUrl(tenant, "").replace(/\/$/, "")
     : null;
@@ -196,6 +213,8 @@ function attachWhiteLabelDetails(get_user, tenant) {
     vat_tax_id: tenant.vat_tax_id || "",
     registered_address: regAddr,
     billing_email: tenant.billing_email || "",
+    phone: tenant.phone || resolvedPhone || null,
+    mobileNo: tenant.mobileNo || resolvedPhone || null,
     company_website: tenant.company_website || "",
     industry: tenant.industry || "",
     whitelabel_type: tenant.whitelabel_type || "merchant",
