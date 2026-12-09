@@ -84,10 +84,10 @@ exports.brandVerifyLink = async (options) => {
     message += `
 
 <div style="margin-bottom: 2rem;">
-   <span  > <img src="${credentials.BACK_WEB_URL}/images/Image1.png"style="width: 40px;"></span>
-    <span ><img src="${credentials.BACK_WEB_URL}/images/Image2.png"style="width: 40px;"></span>
-        <span ><img src="${credentials.BACK_WEB_URL}/images/Image3.png"style="width: 40px;"></span>
-            <span ><img src="${credentials.BACK_WEB_URL}/images/Image4.png"style="width: 40px;"></span>
+   <span  > <img src="${credentials.BACK_WEB_URL}/Image1.png"style="width: 40px;"></span>
+    <span ><img src="${credentials.BACK_WEB_URL}/Image2.png"style="width: 40px;"></span>
+        <span ><img src="${credentials.BACK_WEB_URL}/Image3.png"style="width: 40px;"></span>
+            <span ><img src="${credentials.BACK_WEB_URL}/Image4.png"style="width: 40px;"></span>
 </div>
 
             <p style="color: #626262;font-size: 11px;margin-bottom: 0px;">Copyright © ${new Date().getFullYear()}</p>
@@ -156,10 +156,10 @@ padding: 10px 20px;border-radius: 30px;cursor: pointer;  " href="${verifyUrl}">V
 </div>
 
 <div style="margin-bottom: 2rem;">
-   <span  > <img src="${credentials.BACK_WEB_URL}/images/Image1.png"style="width: 40px;"></span>
-    <span ><img src="${credentials.BACK_WEB_URL}/images/Image2.png"style="width: 40px;"></span>
-        <span ><img src="${credentials.BACK_WEB_URL}/images/Image3.png"style="width: 40px;"></span>
-            <span ><img src="${credentials.BACK_WEB_URL}/images/Image4.png"style="width: 40px;"></span>
+   <span  > <img src="${credentials.BACK_WEB_URL}/Image1.png"style="width: 40px;"></span>
+    <span ><img src="${credentials.BACK_WEB_URL}/Image2.png"style="width: 40px;"></span>
+        <span ><img src="${credentials.BACK_WEB_URL}/Image3.png"style="width: 40px;"></span>
+            <span ><img src="${credentials.BACK_WEB_URL}/Image4.png"style="width: 40px;"></span>
 </div>
 
             <p style="color: #626262;font-size: 11px;margin-bottom: 0px;">Copyright © ${new Date().getFullYear()}</p>
@@ -210,10 +210,10 @@ padding: 10px 20px;border-radius: 30px;cursor: pointer;  "href=`+ credentials.BA
 </div>
 
 <div style="margin-bottom: 2rem;">
-   <span  > <img src="${credentials.BACK_WEB_URL}/images/Image1.png"style="width: 40px;"></span>
-    <span ><img src="${credentials.BACK_WEB_URL}/images/Image2.png"style="width: 40px;"></span>
-        <span ><img src="${credentials.BACK_WEB_URL}/images/Image3.png"style="width: 40px;"></span>
-            <span ><img src="${credentials.BACK_WEB_URL}/images/Image4.png"style="width: 40px;"></span>
+   <span  > <img src="${credentials.BACK_WEB_URL}/Image1.png"style="width: 40px;"></span>
+    <span ><img src="${credentials.BACK_WEB_URL}/Image2.png"style="width: 40px;"></span>
+        <span ><img src="${credentials.BACK_WEB_URL}/Image3.png"style="width: 40px;"></span>
+            <span ><img src="${credentials.BACK_WEB_URL}/Image4.png"style="width: 40px;"></span>
 </div>
 
             <p style="color: #626262;font-size: 11px;margin-bottom: 0px;">Copyright © ${new Date().getFullYear()}</p>
@@ -322,10 +322,10 @@ padding: 10px 20px;border-radius: 30px;cursor: pointer;  "href=`+ credentials.BA
 </div>
 
 <div style="margin-bottom: 2rem;">
-   <span  > <img src="${credentials.BACK_WEB_URL}/images/Image1.png"style="width: 40px;"></span>
-    <span ><img src="${credentials.BACK_WEB_URL}/images/Image2.png"style="width: 40px;"></span>
-        <span ><img src="${credentials.BACK_WEB_URL}/images/Image3.png"style="width: 40px;"></span>
-            <span ><img src="${credentials.BACK_WEB_URL}/images/Image4.png"style="width: 40px;"></span>
+   <span  > <img src="${credentials.BACK_WEB_URL}/Image1.png"style="width: 40px;"></span>
+    <span ><img src="${credentials.BACK_WEB_URL}/Image2.png"style="width: 40px;"></span>
+        <span ><img src="${credentials.BACK_WEB_URL}/Image3.png"style="width: 40px;"></span>
+            <span ><img src="${credentials.BACK_WEB_URL}/Image4.png"style="width: 40px;"></span>
 </div>
 
             <p style="color: #626262;font-size: 11px;margin-bottom: 0px;">Copyright © ${new Date().getFullYear()}</p>
@@ -434,10 +434,10 @@ padding: 10px 20px;border-radius: 30px;cursor: pointer;  "href=`+ credentials.BA
 </div>
 
 <div style="margin-bottom: 2rem;">
-   <span  > <img src="${credentials.BACK_WEB_URL}/images/Image1.png"style="width: 40px;"></span>
-    <span ><img src="${credentials.BACK_WEB_URL}/images/Image2.png"style="width: 40px;"></span>
-        <span ><img src="${credentials.BACK_WEB_URL}/images/Image3.png"style="width: 40px;"></span>
-            <span ><img src="${credentials.BACK_WEB_URL}/images/Image4.png"style="width: 40px;"></span>
+   <span  > <img src="${credentials.BACK_WEB_URL}/Image1.png"style="width: 40px;"></span>
+    <span ><img src="${credentials.BACK_WEB_URL}/Image2.png"style="width: 40px;"></span>
+        <span ><img src="${credentials.BACK_WEB_URL}/Image3.png"style="width: 40px;"></span>
+            <span ><img src="${credentials.BACK_WEB_URL}/Image4.png"style="width: 40px;"></span>
 </div>
 
             <p style="color: #626262;font-size: 11px;margin-bottom: 0px;">Copyright © ${new Date().getFullYear()}</p>
@@ -489,10 +489,10 @@ exports.notification_to_partnerManager = async (options) => {
 </div>
 
 <div style="margin-bottom: 2rem;">
-   <span  > <img src="${credentials.BACK_WEB_URL}/images/Image1.png"style="width: 40px;"></span>
-    <span ><img src="${credentials.BACK_WEB_URL}/images/Image2.png"style="width: 40px;"></span>
-        <span ><img src="${credentials.BACK_WEB_URL}/images/Image3.png"style="width: 40px;"></span>
-            <span ><img src="${credentials.BACK_WEB_URL}/images/Image4.png"style="width: 40px;"></span>
+   <span  > <img src="${credentials.BACK_WEB_URL}/Image1.png"style="width: 40px;"></span>
+    <span ><img src="${credentials.BACK_WEB_URL}/Image2.png"style="width: 40px;"></span>
+        <span ><img src="${credentials.BACK_WEB_URL}/Image3.png"style="width: 40px;"></span>
+            <span ><img src="${credentials.BACK_WEB_URL}/Image4.png"style="width: 40px;"></span>
 </div>
 
             <p style="color: #626262;font-size: 11px;margin-bottom: 0px;">Copyright © ${new Date().getFullYear()}</p>
@@ -656,10 +656,10 @@ padding: 10px 20px;border-radius: 30px;cursor: pointer;  "href=`+ credentials.BA
 </div>
 
 <div style="margin-bottom: 2rem;">
-   <span  > <img src="${credentials.BACK_WEB_URL}/images/Image1.png"style="width: 40px;"></span>
-    <span ><img src="${credentials.BACK_WEB_URL}/images/Image2.png"style="width: 40px;"></span>
-        <span ><img src="${credentials.BACK_WEB_URL}/images/Image3.png"style="width: 40px;"></span>
-            <span ><img src="${credentials.BACK_WEB_URL}/images/Image4.png"style="width: 40px;"></span>
+   <span  > <img src="${credentials.BACK_WEB_URL}/Image1.png"style="width: 40px;"></span>
+    <span ><img src="${credentials.BACK_WEB_URL}/Image2.png"style="width: 40px;"></span>
+        <span ><img src="${credentials.BACK_WEB_URL}/Image3.png"style="width: 40px;"></span>
+            <span ><img src="${credentials.BACK_WEB_URL}/Image4.png"style="width: 40px;"></span>
 </div>
 
             <p style="color: #626262;font-size: 11px;margin-bottom: 0px;">Copyright © ${new Date().getFullYear()}</p>
@@ -911,10 +911,10 @@ padding: 10px 20px;border-radius: 30px;cursor: pointer;  "href=`+ credentials.FR
 </div>
 
 <div style="margin-bottom: 2rem;">
-   <span  > <img src="${credentials.BACK_WEB_URL}/images/Image1.png"style="width: 40px;"></span>
-    <span ><img src="${credentials.BACK_WEB_URL}/images/Image2.png"style="width: 40px;"></span>
-        <span ><img src="${credentials.BACK_WEB_URL}/images/Image3.png"style="width: 40px;"></span>
-            <span ><img src="${credentials.BACK_WEB_URL}/images/Image4.png"style="width: 40px;"></span>
+   <span  > <img src="${credentials.BACK_WEB_URL}/Image1.png"style="width: 40px;"></span>
+    <span ><img src="${credentials.BACK_WEB_URL}/Image2.png"style="width: 40px;"></span>
+        <span ><img src="${credentials.BACK_WEB_URL}/Image3.png"style="width: 40px;"></span>
+            <span ><img src="${credentials.BACK_WEB_URL}/Image4.png"style="width: 40px;"></span>
 </div>
 
             <p style="color: #626262;font-size: 11px;margin-bottom: 0px;">Copyright © ${new Date().getFullYear()}</p>
@@ -2243,10 +2243,10 @@ exports.send_invite = async (options) => {
  </div>
  
  <div style="margin-bottom: 2rem;">
-    <span  > <img src="${credentials.BACK_WEB_URL}/images/Image1.png"style="width: 40px;"></span>
-     <span ><img src="${credentials.BACK_WEB_URL}/images/Image2.png"style="width: 40px;"></span>
-         <span ><img src="${credentials.BACK_WEB_URL}/images/Image3.png"style="width: 40px;"></span>
-             <span ><img src="${credentials.BACK_WEB_URL}/images/Image4.png"style="width: 40px;"></span>
+    <span  > <img src="${credentials.BACK_WEB_URL}/Image1.png"style="width: 40px;"></span>
+     <span ><img src="${credentials.BACK_WEB_URL}/Image2.png"style="width: 40px;"></span>
+         <span ><img src="${credentials.BACK_WEB_URL}/Image3.png"style="width: 40px;"></span>
+             <span ><img src="${credentials.BACK_WEB_URL}/Image4.png"style="width: 40px;"></span>
  </div>
  
              <p style="color: #626262;font-size: 11px;margin-bottom: 0px;">Copyright © ${new Date().getFullYear()}</p>
@@ -2298,10 +2298,10 @@ padding: 10px 20px;border-radius: 30px;cursor: pointer;  "href="${credentials.FR
 </div>
 
 <div style="margin-bottom: 2rem;">
-   <span  > <img src="${credentials.BACK_WEB_URL}/images/Image1.png"style="width: 40px;"></span>
-    <span ><img src="${credentials.BACK_WEB_URL}/images/Image2.png"style="width: 40px;"></span>
-        <span ><img src="${credentials.BACK_WEB_URL}/images/Image3.png"style="width: 40px;"></span>
-            <span ><img src="${credentials.BACK_WEB_URL}/images/Image4.png"style="width: 40px;"></span>
+   <span  > <img src="${credentials.BACK_WEB_URL}/Image1.png"style="width: 40px;"></span>
+    <span ><img src="${credentials.BACK_WEB_URL}/Image2.png"style="width: 40px;"></span>
+        <span ><img src="${credentials.BACK_WEB_URL}/Image3.png"style="width: 40px;"></span>
+            <span ><img src="${credentials.BACK_WEB_URL}/Image4.png"style="width: 40px;"></span>
 </div>
 
             <p style="color: #626262;font-size: 11px;margin-bottom: 0px;">Copyright © ${new Date().getFullYear()}</p>
@@ -2345,10 +2345,10 @@ exports.send_request_mail_to_brand = async (options) => {
      <img src="${credentials.BACK_WEB_URL}/images/Daco.png" style="width: 60px;margin-top: 2rem;">
     <p style="margin-bottom: 8px;color: #747474;font-size: 13px;    line-height: 18px; ">Ticket raised by ${Services.Utils.title_case(affiliate_name)}.</b></p>
 <div style="margin-bottom: 2rem;">
-   <span  > <img src="${credentials.BACK_WEB_URL}/images/Image1.png"style="width: 40px;"></span>
-    <span ><img src="${credentials.BACK_WEB_URL}/images/Image2.png"style="width: 40px;"></span>
-        <span ><img src="${credentials.BACK_WEB_URL}/images/Image3.png"style="width: 40px;"></span>
-            <span ><img src="${credentials.BACK_WEB_URL}/images/Image4.png"style="width: 40px;"></span>
+   <span  > <img src="${credentials.BACK_WEB_URL}/Image1.png"style="width: 40px;"></span>
+    <span ><img src="${credentials.BACK_WEB_URL}/Image2.png"style="width: 40px;"></span>
+        <span ><img src="${credentials.BACK_WEB_URL}/Image3.png"style="width: 40px;"></span>
+            <span ><img src="${credentials.BACK_WEB_URL}/Image4.png"style="width: 40px;"></span>
 </div>
 
             <p style="color: #626262;font-size: 11px;margin-bottom: 0px;">Copyright © ${new Date().getFullYear()}</p>
@@ -2406,10 +2406,10 @@ exports.change_status = async (options) => {
 </div>
 
 <div style="margin-bottom: 2rem;">
-  <span  > <img src="${credentials.BACK_WEB_URL}/images/Image1.png"style="width: 40px;"></span>
-   <span ><img src="${credentials.BACK_WEB_URL}/images/Image2.png"style="width: 40px;"></span>
-       <span ><img src="${credentials.BACK_WEB_URL}/images/Image3.png"style="width: 40px;"></span>
-           <span ><img src="${credentials.BACK_WEB_URL}/images/Image4.png"style="width: 40px;"></span>
+  <span  > <img src="${credentials.BACK_WEB_URL}/Image1.png"style="width: 40px;"></span>
+   <span ><img src="${credentials.BACK_WEB_URL}/Image2.png"style="width: 40px;"></span>
+       <span ><img src="${credentials.BACK_WEB_URL}/Image3.png"style="width: 40px;"></span>
+           <span ><img src="${credentials.BACK_WEB_URL}/Image4.png"style="width: 40px;"></span>
 </div>
 
            <p style="color: #626262;font-size: 11px;margin-bottom: 0px;">Copyright © ${new Date().getFullYear()}</p>
@@ -2462,10 +2462,10 @@ exports.send_mail_to_affiliate = (options) => {
  </div>
  
  <div style="margin-bottom: 2rem;">
-    <span  > <img src="${credentials.BACK_WEB_URL}/images/Image1.png"style="width: 40px;"></span>
-     <span ><img src="${credentials.BACK_WEB_URL}/images/Image2.png"style="width: 40px;"></span>
-         <span ><img src="${credentials.BACK_WEB_URL}/images/Image3.png"style="width: 40px;"></span>
-             <span ><img src="${credentials.BACK_WEB_URL}/images/Image4.png"style="width: 40px;"></span>
+    <span  > <img src="${credentials.BACK_WEB_URL}/Image1.png"style="width: 40px;"></span>
+     <span ><img src="${credentials.BACK_WEB_URL}/Image2.png"style="width: 40px;"></span>
+         <span ><img src="${credentials.BACK_WEB_URL}/Image3.png"style="width: 40px;"></span>
+             <span ><img src="${credentials.BACK_WEB_URL}/Image4.png"style="width: 40px;"></span>
  </div>
  
              <p style="color: #626262;font-size: 11px;margin-bottom: 0px;">Copyright © ${new Date().getFullYear()}</p>
@@ -2520,10 +2520,10 @@ exports.change_status_affiliateInvite = (options) => {
  </div>
  
  <div style="margin-bottom: 2rem;">
-   <span  > <img src="${credentials.BACK_WEB_URL}/images/Image1.png"style="width: 40px;"></span>
-    <span ><img src="${credentials.BACK_WEB_URL}/images/Image2.png"style="width: 40px;"></span>
-        <span ><img src="${credentials.BACK_WEB_URL}/images/Image3.png"style="width: 40px;"></span>
-            <span ><img src="${credentials.BACK_WEB_URL}/images/Image4.png"style="width: 40px;"></span>
+   <span  > <img src="${credentials.BACK_WEB_URL}/Image1.png"style="width: 40px;"></span>
+    <span ><img src="${credentials.BACK_WEB_URL}/Image2.png"style="width: 40px;"></span>
+        <span ><img src="${credentials.BACK_WEB_URL}/Image3.png"style="width: 40px;"></span>
+            <span ><img src="${credentials.BACK_WEB_URL}/Image4.png"style="width: 40px;"></span>
  </div>
  
             <p style="color: #626262;font-size: 11px;margin-bottom: 0px;">Copyright © ${new Date().getFullYear()}</p>
@@ -2605,10 +2605,10 @@ exports.changeRequestStatus = async (options) => {
   ${ctaHtml}
   
   <div style="margin-bottom: 2rem;">
-    <span  > <img src="${credentials.BACK_WEB_URL}/images/Image1.png" style="width: 40px;"></span>
-     <span ><img src="${credentials.BACK_WEB_URL}/images/Image2.png" style="width: 40px;"></span>
-         <span ><img src="${credentials.BACK_WEB_URL}/images/Image3.png" style="width: 40px;"></span>
-             <span ><img src="${credentials.BACK_WEB_URL}/images/Image4.png" style="width: 40px;"></span>
+    <span  > <img src="${credentials.BACK_WEB_URL}/Image1.png" style="width: 40px;"></span>
+     <span ><img src="${credentials.BACK_WEB_URL}/Image2.png" style="width: 40px;"></span>
+         <span ><img src="${credentials.BACK_WEB_URL}/Image3.png" style="width: 40px;"></span>
+             <span ><img src="${credentials.BACK_WEB_URL}/Image4.png" style="width: 40px;"></span>
   </div>
   
              <p style="color: #626262;font-size: 11px;margin-bottom: 0px;">Copyright © ${new Date().getFullYear()}</p>

@@ -78,10 +78,10 @@ exports.sendEmailMessageTemplate = async (options) => {
        <img src="${credentials.BACK_WEB_URL}/images/Daco.png" style="width: 60px;margin-top: 2rem;">
    
    <div style="margin-bottom: 2rem;">
-     <span  > <img src="${credentials.BACK_WEB_URL}/images/Image1.png"style="width: 40px;"></span>
-      <span ><img src="${credentials.BACK_WEB_URL}/images/Image2.png"style="width: 40px;"></span>
-          <span ><img src="${credentials.BACK_WEB_URL}/images/Image3.png"style="width: 40px;"></span>
-              <span ><img src="${credentials.BACK_WEB_URL}/images/Image4.png"style="width: 40px;"></span>
+     <span  > <img src="${credentials.BACK_WEB_URL}/Image1.png"style="width: 40px;"></span>
+      <span ><img src="${credentials.BACK_WEB_URL}/Image2.png"style="width: 40px;"></span>
+          <span ><img src="${credentials.BACK_WEB_URL}/Image3.png"style="width: 40px;"></span>
+              <span ><img src="${credentials.BACK_WEB_URL}/Image4.png"style="width: 40px;"></span>
    </div>
    
               <p style="color: #626262;font-size: 11px;margin-bottom: 0px;">Copyright © ${new Date().getFullYear()}</p>
@@ -121,10 +121,10 @@ exports.sendEmailMessageTemplate = async (options) => {
    <img src="${credentials.BACK_WEB_URL}/images/Daco.png" style="width: 60px;margin-top: 2rem;">
 
 <div style="margin-bottom: 2rem;">
- <span  > <img src="${credentials.BACK_WEB_URL}/images/Image1.png"style="width: 40px;"></span>
-  <span ><img src="${credentials.BACK_WEB_URL}/images/Image2.png"style="width: 40px;"></span>
-      <span ><img src="${credentials.BACK_WEB_URL}/images/Image3.png"style="width: 40px;"></span>
-          <span ><img src="${credentials.BACK_WEB_URL}/images/Image4.png"style="width: 40px;"></span>
+ <span  > <img src="${credentials.BACK_WEB_URL}/Image1.png"style="width: 40px;"></span>
+  <span ><img src="${credentials.BACK_WEB_URL}/Image2.png"style="width: 40px;"></span>
+      <span ><img src="${credentials.BACK_WEB_URL}/Image3.png"style="width: 40px;"></span>
+          <span ><img src="${credentials.BACK_WEB_URL}/Image4.png"style="width: 40px;"></span>
 </div>
 
           <p style="color: #626262;font-size: 11px;margin-bottom: 0px;">Copyright © ${new Date().getFullYear()}</p>

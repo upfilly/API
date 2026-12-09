@@ -44,16 +44,16 @@ ${expirationDate ? `<p><strong>Expires On:</strong> ${expirationDate}</p>` : ""}
         <div style="margin-bottom:2rem;">
           <img src="${
             credentials.BACK_WEB_URL
-          }/images/Image1.png" style="width:40px;">
+          }/Image1.png" style="width:40px;">
           <img src="${
             credentials.BACK_WEB_URL
-          }/images/Image2.png" style="width:40px;">
+          }/Image2.png" style="width:40px;">
           <img src="${
             credentials.BACK_WEB_URL
-          }/images/Image3.png" style="width:40px;">
+          }/Image3.png" style="width:40px;">
           <img src="${
             credentials.BACK_WEB_URL
-          }/images/Image4.png" style="width:40px;">
+          }/Image4.png" style="width:40px;">
         </div>
 
         <p style="color:#626262;font-size:11px;margin-bottom:0;">Copyright © ${new Date().getFullYear()}</p>
