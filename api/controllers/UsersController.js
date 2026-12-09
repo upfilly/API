@@ -66,6 +66,296 @@ function buildAuthTokenPayload(user, tenant) {
   return payload;
 }
 
+async function findTenantForEmailSignin(cleanEmail, req) {
+  if (!cleanEmail && !(req.body && (req.body.subdomain || req.body.sub_domain))) {
+    return null;
+  }
+
+  try {
+    const masterDb = await multiTenant.getMasterDb();
+    if (!masterDb) return null;
+
+    const requestedSlug =
+      req.body && (req.body.subdomain || req.body.sub_domain)
+        ? String(req.body.subdomain || req.body.sub_domain).toLowerCase().trim()
+        : "";
+
+    const filter = requestedSlug
+      ? {
+          subdomain: requestedSlug,
+          db_name: { $exists: true, $nin: [null, ""] },
+          isDeleted: { $ne: true },
+        }
+      : {
+          admin_email: cleanEmail,
+          db_name: { $exists: true, $nin: [null, ""] },
+          isDeleted: { $ne: true },
+        };
+
+    const tenant = await masterDb
+      .collection("tenants")
+      .find(filter)
+      .sort({ provisioned_at: -1, updatedAt: -1, createdAt: -1 })
+      .limit(1)
+      .next();
+
+    if (!tenant) return null;
+
+    const tenantDb = await multiTenant.ensureTenantConnection(
+      tenant.db_name,
+      tenant.db_connection_uri || undefined
+    );
+    return { tenant, tenantDb };
+  } catch (err) {
+    if (typeof sails !== "undefined" && sails.log) {
+      sails.log.warn("signin: skipped tenant email fallback:", err.message);
+    }
+    return null;
+  }
+}
+
+async function runAdminSignin(req, res, activeTenant) {
+  let { device_token } = req.body;
+  const cleanEmail = String(req.body.email || "").toLowerCase().trim();
+
+  let user = await Users.findOne({
+    email: cleanEmail,
+    isDeleted: false,
+    role: { in: ["admin", "team", "staff"] },
+  });
+
+  if (!user) {
+    throw constants.user.INVALID_USER;
+  }
+
+  if (user && user.status == "deactive") {
+    throw constants.user.USERNAME_INACTIVE;
+  }
+
+  if (user && user.status != "active" && user.isVerified != "Y") {
+    throw constants.user.USERNAME_INACTIVE;
+  }
+
+  if (!user.password) {
+    throw constants.user.WRONG_PASSWORD;
+  }
+
+  let isPasswordMatch = false;
+  try {
+    isPasswordMatch = bcrypt.compareSync(req.body.password, user.password);
+  } catch (err) {
+    throw constants.user.WRONG_PASSWORD;
+  }
+
+  if (!isPasswordMatch) {
+    throw constants.user.WRONG_PASSWORD;
+  }
+
+  ensureAccountNotRejected(user, activeTenant);
+  var token = jwt.sign(
+    buildAuthTokenPayload(user, activeTenant),
+    { issuer: "upfilly", subject: user.email, audience: "public" }
+  );
+
+  user.access_token = token;
+
+  let updated_payload = {
+    last_login: new Date(),
+  };
+
+  if (device_token) {
+    updated_payload.device_token = device_token;
+  }
+
+  await Users.updateOne({ id: user.id }).set(updated_payload);
+
+  delete user.stripe_customer_id;
+  delete user.isVerified;
+  delete user.status;
+
+  return response.success(
+    user,
+    constants.user.SUCCESSFULLY_LOGGEDIN,
+    req,
+    res
+  );
+}
+
+async function runUserSignin(req, res, activeTenant) {
+  let listOfOtherUsers = [];
+  let { device_token } = req.body;
+
+  const allowedSigninRoles = [
+    "brand",
+    "affiliate",
+    "team",
+    "operator",
+    "analyzer",
+    "publisher",
+    "users",
+    "super_user",
+    "staff",
+    "white_lable",
+  ];
+  if (activeTenant) {
+    allowedSigninRoles.push("admin");
+  }
+
+  const cleanEmail = String(req.body.email || "").toLowerCase().trim();
+
+  let isUserDeleted = await Users.find({
+    where: {
+      email: cleanEmail,
+      isDeleted: true,
+      role: {
+        in: allowedSigninRoles,
+      },
+    },
+  });
+  if (isUserDeleted.length > 0) {
+    throw constants.user.DELETED_ACCOUNT;
+  }
+  let user = await Users.findOne({
+    where: {
+      email: cleanEmail,
+      isDeleted: false,
+      role: {
+        in: allowedSigninRoles,
+      },
+    },
+  });
+
+  if (!user) {
+    throw constants.user.INVALID_CRED;
+  }
+
+  if (user && user.status != "active") {
+    throw constants.user.USERNAME_INACTIVE;
+  }
+
+  if (!user.password) {
+    throw constants.user.INVALID_CRED;
+  }
+
+  let isPasswordMatch = false;
+  try {
+    isPasswordMatch = bcrypt.compareSync(req.body.password, user.password);
+  } catch (err) {
+    throw constants.user.INVALID_CRED;
+  }
+
+  if (!isPasswordMatch) {
+    throw constants.user.INVALID_CRED;
+  }
+
+  ensureAccountNotRejected(user, activeTenant);
+
+  if (user.isVerified == "N") {
+    throw constants.user.UNVERIFIED;
+  }
+
+  var token = jwt.sign(
+    buildAuthTokenPayload(user, activeTenant),
+    { issuer: "upfilly", subject: user.email, audience: "upfilly" }
+  );
+  const refreshToken = jwt.sign(
+    { user_id: user.id },
+    { issuer: "refresh", subject: "user", audience: "upfilly" }
+  );
+
+  user = await Users.findOne({ id: user.id, isDeleted: false })
+    .populate("activeUser")
+    .populate("addedBy");
+
+  if (user.role === "operator" || user.role === "analyzer") {
+    await Users.updateOne({ id: user.id }, { activeUser: user.id });
+    user.activeUser = req.identity;
+    let listOfUsers = await InviteUsers.find({
+      email: user.email,
+      isDeleted: false,
+    });
+    for (let otherUsers of listOfUsers) {
+      let parentUser = await Users.findOne({
+        id: otherUsers.addedBy,
+        isDeleted: false,
+      });
+      listOfOtherUsers.push(parentUser);
+    }
+  } else {
+    await Users.updateOne({ id: user.id }, { activeUser: user.id });
+
+    listOfOtherUsers = await InviteUsers.find({
+      addedBy: user.id,
+      isDeleted: false,
+    });
+  }
+  let current_user = {
+    createdAt: user.createdAt,
+    updatedAt: user.updatedAt,
+    id: user.id,
+    firstName: user.firstName,
+    lastName: user.lastName,
+    email: user.email,
+    role: user.role,
+    isDeleted: user.isDeleted,
+    user_id: user.id,
+    addedBy: user.addedBy,
+    updatedBy: user.updatedBy,
+  };
+
+  user.listOfOtherUsers = listOfOtherUsers;
+  user.listOfOtherUsers.push(current_user);
+
+  user.access_token = token;
+  user.refresh_token = refreshToken;
+
+  let updated_payload = {
+    last_login: new Date(),
+  };
+
+  if (device_token) {
+    updated_payload.device_token = device_token;
+  }
+
+  await Users.updateOne({ id: user.id }).set(updated_payload);
+
+  delete user.stripe_customer_id;
+  delete user.status;
+
+  let permission_query = {};
+
+  if (["affiliate", "brand", "staff", "white_lable", "admin"].includes(user.role)) {
+    permission_query.role = user.role;
+  } else if (
+    ["operator", "analyzer", "publisher", "super_user"].includes(user.role)
+  ) {
+    if (user.addedBy && user.addedBy.id) {
+      let get_account_manager_detail = await Users.findOne({
+        id: user.addedBy.id,
+        isDeleted: false,
+      });
+      if (get_account_manager_detail && get_account_manager_detail.role) {
+        permission_query.role = user.role;
+        permission_query.account_manager = get_account_manager_detail.role;
+      }
+    }
+  }
+
+  if (Object.keys(permission_query).length > 0) {
+    let get_permission = await Permissions.findOne(permission_query);
+    if (get_permission) {
+      user.permission_detail = get_permission;
+    }
+  }
+
+  return response.success(
+    user,
+    constants.user.SUCCESSFULLY_LOGGEDIN,
+    req,
+    res
+  );
+}
+
 function formatRegisteredAddress(addr) {
   if (!addr || typeof addr !== "object") return "";
   return [addr.line1, addr.line2, addr.city, addr.postal_code, addr.country_code]
@@ -978,70 +1268,36 @@ module.exports = {
         throw validation_result.message;
       }
 
-      let { email, password, device_token } = req.body;
+      if (req.tenant) {
+        return await runAdminSignin(req, res, req.tenant);
+      }
 
-      let user = await Users.findOne({
-        email: req.body.email.toLowerCase(),
+      const cleanEmail = String(req.body.email || "").toLowerCase().trim();
+      const masterUser = await Users.findOne({
+        email: cleanEmail,
         isDeleted: false,
-        role: { in: ["admin", "team","staff"] },
+        role: { in: ["admin", "team", "staff"] },
       });
 
-      if (!user) {
-        throw constants.user.INVALID_USER;
-      }
-
-      if (user && user.status == "deactive") {
-        throw constants.user.USERNAME_INACTIVE;
-      }
-
-      if (user && user.status != "active" && user.isVerified != "Y") {
-        throw constants.user.USERNAME_INACTIVE;
-      }
-
-      if (!user.password) {
-        throw constants.user.WRONG_PASSWORD;
-      }
-
-      let isPasswordMatch = false;
-      try {
-        isPasswordMatch = bcrypt.compareSync(req.body.password, user.password);
-      } catch (err) {
-        throw constants.user.WRONG_PASSWORD;
-      }
-
-      if (!isPasswordMatch) {
-        throw constants.user.WRONG_PASSWORD;
-      } else {
-        ensureAccountNotRejected(user, req.tenant);
-        var token = jwt.sign(
-          buildAuthTokenPayload(user, req.tenant),
-          { issuer: "upfilly", subject: user.email, audience: "public" }
-        );
-
-        user.access_token = token;
-
-        let new_date = new Date();
-        let updated_payload = {
-          last_login: new_date,
-        };
-
-        if (device_token) {
-          updated_payload.device_token = device_token;
+      if (
+        !masterUser ||
+        !masterUser.password ||
+        !bcrypt.compareSync(req.body.password, masterUser.password)
+      ) {
+        const tenantCtx = await findTenantForEmailSignin(cleanEmail, req);
+        if (tenantCtx) {
+          return await multiTenant.runWithTenant(
+            {
+              tenant: tenantCtx.tenant,
+              dbName: tenantCtx.tenant.db_name,
+              db: tenantCtx.tenantDb,
+            },
+            () => runAdminSignin(req, res, tenantCtx.tenant)
+          );
         }
-
-        await Users.updateOne({ id: user.id }).set(updated_payload);
-
-        delete user.stripe_customer_id;
-        delete user.isVerified;
-        delete user.status;
-
-        return response.success(
-          user,
-          constants.user.SUCCESSFULLY_LOGGEDIN,
-          req,
-          res
-        );
       }
+
+      return await runAdminSignin(req, res, null);
     } catch (error) {
       return response.failed(null, `${error}`, req, res);
     }
@@ -1122,209 +1378,55 @@ module.exports = {
         req,
         res
       );
-      let listOfOtherUsers = [];
       if (validation_result && !validation_result.success) {
         throw validation_result.message;
       }
 
-      let { device_token } = req.body;
-
-      const allowedSigninRoles = [
-        "brand",
-        "affiliate",
-        "team",
-        "operator",
-        "analyzer",
-        "publisher",
-        "users",
-        "super_user",
-        "staff",
-        "white_lable",
-      ];
       if (req.tenant) {
-        allowedSigninRoles.push("admin");
+        return await runUserSignin(req, res, req.tenant);
       }
 
       const cleanEmail = String(req.body.email || "").toLowerCase().trim();
-
-      let isUserDeleted = await Users.find({
-        where: {
-          email: cleanEmail,
-          isDeleted: true,
-          role: {
-            in: allowedSigninRoles,
-          },
-        },
-      });
-      if (isUserDeleted.length > 0) {
-        throw constants.user.DELETED_ACCOUNT;
-      }
-      let user = await Users.findOne({
+      const masterUser = await Users.findOne({
         where: {
           email: cleanEmail,
           isDeleted: false,
           role: {
-            in: allowedSigninRoles,
+            in: [
+              "brand",
+              "affiliate",
+              "team",
+              "operator",
+              "analyzer",
+              "publisher",
+              "users",
+              "super_user",
+              "staff",
+              "white_lable",
+            ],
           },
         },
       });
 
-      if (!user) {
-        throw constants.user.INVALID_CRED;
-      }
-
-      if (user && user.status != "active") {
-        throw constants.user.USERNAME_INACTIVE;
-      }
-
-      if (!user.password) {
-        throw constants.user.INVALID_CRED;
-      }
-
-      let isPasswordMatch = false;
-      try {
-        isPasswordMatch = bcrypt.compareSync(req.body.password, user.password);
-      } catch (err) {
-        throw constants.user.INVALID_CRED;
-      }
-
-      if (!isPasswordMatch) {
-      console.log("fail")
-
-        throw constants.user.INVALID_CRED;
-      }
-      console.log("pass")
-
-      ensureAccountNotRejected(user, req.tenant);
-
-      if (user.isVerified == "N") {
-        // if user not verified then sent code to verify email
-        throw constants.user.UNVERIFIED;
-        // let get_otp = await Services.CommonServices.generateOTP();
-        // if (get_otp) {
-        //   await Users.updateOne({ id: user.id }).set({ verificationCode: get_otp, last_vc_updated_at: new Date() });
-        //   await Emails.OnboardingEmails.send_verification_code({
-        //     email: user.email,
-        //     id: user.id,
-        //     verificationCode: get_otp
-        //   });
-        //   return response.success(user, constants.user.VERIFICATION_SENT, req, res);
-        // }
-
-        // throw constants.COMMON.SERVER_ERROR;
-      }
-
-      var token = jwt.sign(
-        buildAuthTokenPayload(user, req.tenant),
-        { issuer: "upfilly", subject: user.email, audience: "upfilly" }
-      );
-      const refreshToken = jwt.sign(
-        { user_id: user.id },
-        { issuer: "refresh", subject: "user", audience: "upfilly" }
-      );
-
-      // if(user.role === "users"){
-      // let active_user = user;
-      user = await Users.findOne({ id: user.id, isDeleted: false })
-        .populate("activeUser")
-        .populate("addedBy");
-
-      if (user.role === "operator" || user.role === "analyzer") {
-        await Users.updateOne({ id: user.id }, { activeUser: user.id });
-        user.activeUser = req.identity;
-        let listOfUsers = await InviteUsers.find({
-          email: user.email,
-          isDeleted: false,
-        });
-        // console.log(listOfUsers)
-        for (let otherUsers of listOfUsers) {
-          // console.log("=============>",otherUsers);
-          let parentUser = await Users.findOne({
-            id: otherUsers.addedBy,
-            isDeleted: false,
-          });
-          listOfOtherUsers.push(parentUser);
-        }
-      } else {
-        //throw msg here if not exists then throw brand not exists
-        await Users.updateOne({ id: user.id }, { activeUser: user.id });
-
-        listOfOtherUsers = await InviteUsers.find({
-          addedBy: user.id,
-          isDeleted: false,
-        });
-      }
-      let current_user = {};
-
-      current_user.createdAt = user.createdAt;
-      current_user.updatedAt = user.updatedAt;
-      current_user.id = user.id;
-      current_user.firstName = user.firstName;
-      current_user.lastName = user.lastName;
-      current_user.email = user.email;
-      current_user.role = user.role;
-      current_user.isDeleted = user.isDeleted;
-      current_user.user_id = user.id;
-      current_user.addedBy = user.addedBy;
-      current_user.updatedBy = user.updatedBy;
-
-      user.listOfOtherUsers = listOfOtherUsers;
-
-      user.listOfOtherUsers.push(current_user);
-
-      // user.activeUser = user;
-      user.access_token = token;
-      user.refresh_token = refreshToken;
-
-      let new_date = new Date();
-      let updated_payload = {
-        last_login: new_date,
-      };
-
-      if (device_token) {
-        updated_payload.device_token = device_token;
-      }
-
-      let currentUser = await Users.updateOne({ id: user.id }).set(
-        updated_payload
-      );
-
-      delete user.stripe_customer_id;
-      delete user.status;
-
-      let permission_query = {};
-
-      if (["affiliate", "brand", "staff", "white_lable", "admin"].includes(user.role)) {
-        permission_query.role = user.role;
-      } else if (
-        ["operator", "analyzer", "publisher", "super_user"].includes(user.role)
+      if (
+        !masterUser ||
+        !masterUser.password ||
+        !bcrypt.compareSync(req.body.password, masterUser.password)
       ) {
-        // console.log(user, "==user");
-        if (user.addedBy && user.addedBy.id) {
-          let get_account_manager_detail = await Users.findOne({
-            id: user.addedBy.id,
-            isDeleted: false,
-          });
-          if (get_account_manager_detail && get_account_manager_detail.role) {
-            permission_query.role = user.role;
-            permission_query.account_manager = get_account_manager_detail.role;
-          }
+        const tenantCtx = await findTenantForEmailSignin(cleanEmail, req);
+        if (tenantCtx) {
+          return await multiTenant.runWithTenant(
+            {
+              tenant: tenantCtx.tenant,
+              dbName: tenantCtx.tenant.db_name,
+              db: tenantCtx.tenantDb,
+            },
+            () => runUserSignin(req, res, tenantCtx.tenant)
+          );
         }
       }
 
-      if (Object.keys(permission_query).length > 0) {
-        let get_permission = await Permissions.findOne(permission_query);
-        if (get_permission) {
-          user.permission_detail = get_permission;
-        }
-      }
-
-      return response.success(
-        user,
-        constants.user.SUCCESSFULLY_LOGGEDIN,
-        req,
-        res
-      );
+      return await runUserSignin(req, res, null);
     } catch (error) {
       console.log(error);
       return response.failed(null, `${error}`, req, res);
