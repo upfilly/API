@@ -356,6 +356,45 @@ async function runUserSignin(req, res, activeTenant) {
   );
 }
 
+/**
+ * Resolve category/subcategory/sub-child-category { id, name } entries from Master DB.
+ */
+async function resolveMasterCategoryList(ids, collectionName, fallbackModel) {
+  if (!Array.isArray(ids) || ids.length === 0) return [];
+  const cleanIds = ids.map((v) => String(v || "").trim()).filter(Boolean);
+  if (cleanIds.length === 0) return [];
+
+  try {
+    const masterDb = await multiTenant.getMasterDb();
+    if (masterDb) {
+      const objectIds = cleanIds
+        .filter((id) => ObjectId.isValid(id))
+        .map((id) => new ObjectId(id));
+      if (objectIds.length > 0) {
+        const docs = await masterDb
+          .collection(collectionName)
+          .find({ _id: { $in: objectIds } })
+          .project({ name: 1 })
+          .toArray();
+        const byId = new Map(
+          docs.map((d) => [String(d._id), { id: String(d._id), name: d.name }])
+        );
+        return cleanIds.map((id) => byId.get(id)).filter(Boolean);
+      }
+    }
+  } catch (err) {
+    if (typeof sails !== "undefined" && sails.log) {
+      sails.log.warn(`userDetail: failed fetching ${collectionName} from master:`, err.message);
+    }
+  }
+
+  if (!fallbackModel || !fallbackModel.findOne) return [];
+  const results = await Promise.all(
+    cleanIds.map((catId) => fallbackModel.findOne({ id: catId }).select("name"))
+  );
+  return results.filter(Boolean);
+}
+
 function formatRegisteredAddress(addr) {
   if (!addr || typeof addr !== "object") return "";
   return [addr.line1, addr.line2, addr.city, addr.postal_code, addr.country_code]
@@ -3272,55 +3311,23 @@ module.exports = {
           get_user.listOfOtherUsers.push(current_user);
         }
 
-        let all_category = [];
-        let all_sub_category = [];
-        let all_sub_child_category = [];
-        if (
-          get_user &&
-          get_user.category_id &&
-          get_user.category_id != "" &&
-          get_user.category_id.length > 0
-        ) {
-          for await (let category of get_user.category_id) {
-            let get_category = await CommonCategories.findOne({
-              id: category,
-            }).select("name");
-            if (get_category) {
-              all_category.push(get_category);
-            }
-          }
-        }
-
-        if (
-          get_user &&
-          get_user.sub_category_id &&
-          get_user.sub_child_category_id &&
-          get_user.sub_child_category_id.length > 0
-        ) {
-          for await (let category of get_user.sub_category_id) {
-            let get_category = await CommonCategories.findOne({
-              id: category,
-            }).select("name");
-            if (get_category) {
-              all_sub_category.push(get_category);
-            }
-          }
-        }
-
-        if (
-          get_user &&
-          get_user.sub_child_category_id &&
-          get_user.sub_child_category_id.length > 0
-        ) {
-          for await (let category of get_user.sub_child_category_id) {
-            let get_category = await SubChildCategory.findOne({
-              id: category,
-            }).select("name");
-            if (get_category) {
-              all_sub_child_category.push(get_category);
-            }
-          }
-        }
+        const [all_category, all_sub_category, all_sub_child_category] = await Promise.all([
+          resolveMasterCategoryList(
+            get_user.category_id,
+            "commoncategories",
+            typeof CommonCategories !== "undefined" ? CommonCategories : null
+          ),
+          resolveMasterCategoryList(
+            get_user.sub_category_id,
+            "commoncategories",
+            typeof CommonCategories !== "undefined" ? CommonCategories : null
+          ),
+          resolveMasterCategoryList(
+            get_user.sub_child_category_id,
+            "subchildcategory",
+            typeof SubChildCategory !== "undefined" ? SubChildCategory : null
+          ),
+        ]);
 
         get_user.all_category = all_category;
         get_user.all_sub_category = all_sub_category;
