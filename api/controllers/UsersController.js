@@ -6589,11 +6589,11 @@ module.exports = {
 
       const updateFields = { request_status: normalizedStatus };
       if (reason !== undefined) {
-        updateFields.reason = reason ? String(reason).trim() : null;
+        updateFields.reason = reason ? String(reason).trim() : "";
       }
       if (normalizedStatus === "rejected") {
         updateFields.token_invalidated_at = new Date();
-        updateFields.device_token = null;
+        updateFields.device_token = "";
       }
 
       const updateStatus = await Users.updateOne({ id: id }, updateFields);
