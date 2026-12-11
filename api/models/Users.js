@@ -210,6 +210,7 @@ module.exports = {
 
     request_status: { type: 'string', isIn: ['pending', 'accepted', "rejected"], defaultsTo: 'pending' },
     reason: { type: "string" },
+    token_invalidated_at: { type: 'ref', columnType: 'datetime' },
     timezone: { type: "string" },
     currencies : {type:"json",defaultsTo:[]},
     defaultCurrency : {type:"string",defaultsTo:""},

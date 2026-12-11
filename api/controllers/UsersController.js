@@ -36,7 +36,7 @@ function getVerifyRedirectBase(tenant) {
 }
 
 /**
- * Block login when a white-label tenant or white-label owner account is rejected.
+ * Block login when a tenant or user account (white-label, affiliate, etc.) is rejected.
  */
 function ensureAccountNotRejected(user, tenant) {
   const tenantStatus = String((tenant && tenant.request_status) || "")
@@ -45,10 +45,7 @@ function ensureAccountNotRejected(user, tenant) {
   const userStatus = String((user && user.request_status) || "")
     .toLowerCase()
     .trim();
-  const isWhiteLabelRole =
-    user &&
-    ["brand", "admin", "white_lable", "white_label"].includes(user.role);
-  if (tenantStatus === "rejected" || (isWhiteLabelRole && userStatus === "rejected")) {
+  if (tenantStatus === "rejected" || userStatus === "rejected") {
     throw constants.user.ACCOUNT_REJECTED;
   }
 }
@@ -229,10 +226,6 @@ async function runUserSignin(req, res, activeTenant) {
     throw constants.user.INVALID_CRED;
   }
 
-  if (user && user.status != "active") {
-    throw constants.user.USERNAME_INACTIVE;
-  }
-
   if (!user.password) {
     throw constants.user.INVALID_CRED;
   }
@@ -249,6 +242,10 @@ async function runUserSignin(req, res, activeTenant) {
   }
 
   ensureAccountNotRejected(user, activeTenant);
+
+  if (user && user.status != "active") {
+    throw constants.user.USERNAME_INACTIVE;
+  }
 
   if (user.isVerified == "N") {
     throw constants.user.UNVERIFIED;
@@ -1548,6 +1545,7 @@ module.exports = {
       const { id, verificationCode } = req.body;
       let get_user = await Users.findOne({ id: id });
       if (get_user) {
+        ensureAccountNotRejected(get_user, req.tenant);
         if (get_user.verificationCode) {
           if (get_user.verificationCode === verificationCode) {
             let update_user = await Users.updateOne(
@@ -6592,6 +6590,10 @@ module.exports = {
       const updateFields = { request_status: normalizedStatus };
       if (reason !== undefined) {
         updateFields.reason = reason ? String(reason).trim() : null;
+      }
+      if (normalizedStatus === "rejected") {
+        updateFields.token_invalidated_at = new Date();
+        updateFields.device_token = null;
       }
 
       const updateStatus = await Users.updateOne({ id: id }, updateFields);

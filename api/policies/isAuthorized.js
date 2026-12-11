@@ -92,6 +92,31 @@ module.exports = async function (req, res, next) {
                 });
             }
 
+            const constants = require('../../config/constants').constants;
+            const userStatus = String(user.request_status || '').toLowerCase().trim();
+            const tenantStatus = String((req.tenant && req.tenant.request_status) || '').toLowerCase().trim();
+            if (user.isDeleted === true || userStatus === 'rejected' || tenantStatus === 'rejected') {
+                return res.status(401).json({
+                    success: false,
+                    error: {
+                        code: 401,
+                        message: constants.user.ACCOUNT_REJECTED
+                    }
+                });
+            }
+
+            const invalidatedAtSec = user.token_invalidated_at ? Math.floor(new Date(user.token_invalidated_at).getTime() / 1000) : 0;
+            const issuedAtSec = token.iat ? Number(token.iat) : 0;
+            if (invalidatedAtSec && (!issuedAtSec || issuedAtSec < invalidatedAtSec)) {
+                return res.status(401).json({
+                    success: false,
+                    error: {
+                        code: 401,
+                        message: "Your session has expired. Please login"
+                    }
+                });
+            }
+
             req.identity = user;
         }
       
