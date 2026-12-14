@@ -13,6 +13,18 @@ const response = require('../services/Response');
 const constants = require('../../config/constants').constants;
 const CSC = require('country-state-city');
 
+function resolveUploadUpstream(req) {
+  if (req && req._fileparser && Array.isArray(req._fileparser.upstreams)) {
+    const exact = req._fileparser.upstreams.find((u) => u && u.fieldName === 'file');
+    if (exact) return req.file('file');
+    const firstValid = req._fileparser.upstreams.find(
+      (u) => u && u.fieldName && !String(u.fieldName).startsWith('NOOP_')
+    );
+    if (firstValid) return req.file(firstValid.fieldName);
+  }
+  return req.file('file');
+}
+
 function ensureUploadDirs(modelName, includeThumbnails) {
   const rootpath = process.cwd();
   const assetsDir = path.join(rootpath, 'assets', 'images', modelName);
@@ -80,8 +92,7 @@ module.exports = {
     ensureUploadDirs(modelName, true);
 
     try {
-      req
-        .file('file')
+      resolveUploadUpstream(req)
         .upload(
           { maxBytes: 5242880, dirname: '../../assets/images/' + modelName },
           async (err, file) => {
@@ -159,8 +170,7 @@ module.exports = {
     ensureUploadDirs(modelName, false);
 
     try {
-      req
-        .file('file')
+      resolveUploadUpstream(req)
         .upload(
           { maxBytes: 5242880, dirname: '../../assets/images/' + modelName },
           async (err, file) => {
