@@ -346,6 +346,11 @@ async function runUserSignin(req, res, activeTenant) {
     }
   }
 
+  if (activeTenant || user.sub_domain) {
+    const masterTenant = await fetchMasterTenantForUser(activeTenant, user);
+    attachWhiteLabelDetails(user, masterTenant);
+  }
+
   return response.success(
     user,
     constants.user.SUCCESSFULLY_LOGGEDIN,
@@ -529,6 +534,12 @@ function attachWhiteLabelDetails(get_user, tenant) {
   }
   if (!get_user.dialCode && tenant.dialCode) {
     get_user.dialCode = tenant.dialCode;
+  }
+  if (!get_user.image && tenant.image) {
+    get_user.image = tenant.image;
+  }
+  if (!get_user.logo1 && tenant.logo1) {
+    get_user.logo1 = tenant.logo1;
   }
 
   const portalUrl = tenant.subdomain

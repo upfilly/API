@@ -71,21 +71,37 @@ function isTenantOwnerUser(user, tenant, previousEmail) {
   return false;
 }
 
+function escapeRegex(str) {
+  return String(str || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 async function findTenantOwnerInDb(tenantDb, tenant, extraEmail) {
   if (!tenantDb || !tenant) return null;
-  const orFilters = [{ role: { $in: OWNER_ROLES } }];
   const emails = [
     cleanEmailValue(tenant.admin_email || tenant.email),
     cleanEmailValue(extraEmail)
   ].filter(Boolean);
 
-  for (const em of emails) {
-    orFilters.unshift({ email: em });
+  // 1. Prefer exact (case-insensitive) owner email match first so sub-brands/other users are never chosen instead
+  if (emails.length) {
+    const emailRegexes = emails.map((em) => new RegExp(`^${escapeRegex(em)}$`, 'i'));
+    const byEmail = await tenantDb.collection('users').findOne({
+      isDeleted: { $ne: true },
+      email: { $in: emailRegexes }
+    });
+    if (byEmail) return byEmail;
   }
+
+  // 2. Fallback to white-label/admin roles before generic 'brand'
+  const byPrimaryOwnerRole = await tenantDb.collection('users').findOne({
+    isDeleted: { $ne: true },
+    role: { $in: ['white_lable', 'white_label', 'admin', 'super_admin'] }
+  });
+  if (byPrimaryOwnerRole) return byPrimaryOwnerRole;
 
   return await tenantDb.collection('users').findOne({
     isDeleted: { $ne: true },
-    $or: orFilters
+    role: 'brand'
   });
 }
 
