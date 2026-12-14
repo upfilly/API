@@ -1,9 +1,32 @@
+const crypto = require('crypto');
 const SmtpController = require('../controllers/SmtpController');
 const credentials = require('../../config/local');
 const Services = require('../services/index');
 const moment = require('moment');
 const tenantHost = require('../services/tenantHost.service');
 const multiTenant = require('../utils/multiTenant');
+
+const EMAIL_VERIFY_TTL_MS = 24 * 60 * 60 * 1000;
+
+async function issueOneTimeVerifyUrl(userId, subdomain, providedToken) {
+    const token = String(providedToken || crypto.randomBytes(32).toString('hex')).trim();
+    const expiresAt = new Date(Date.now() + EMAIL_VERIFY_TTL_MS);
+    if (userId && typeof Users !== 'undefined' && Users.updateOne) {
+        await Users.updateOne(
+            { id: userId },
+            {
+                email_verification_token: token,
+                email_verification_expires_at: expiresAt,
+            }
+        );
+    }
+    const verifyParams = new URLSearchParams({ id: String(userId), token });
+    const cleanSubdomain = String(subdomain || '').trim().toLowerCase();
+    if (cleanSubdomain) {
+        verifyParams.set('subdomain', cleanSubdomain);
+    }
+    return `${credentials.BACK_WEB_URL}/verifyUser?${verifyParams.toString()}`;
+}
 
 
 exports.whiteLabelRegistrationSuccess = async (options) => {
@@ -110,11 +133,7 @@ exports.userVerifyLink = async (options) => {
         (get_user && get_user.sub_domain) ||
         ''
     ).trim().toLowerCase();
-    const verifyParams = new URLSearchParams({ id: String(options.id) });
-    if (subdomain) {
-        verifyParams.set('subdomain', subdomain);
-    }
-    const verifyUrl = `${credentials.BACK_WEB_URL}/verifyUser?${verifyParams.toString()}`;
+    const verifyUrl = await issueOneTimeVerifyUrl(options.id, subdomain, options.token);
     const recipientName = Services.Utils.title_case(
         (get_user && get_user.fullName) || options.fullName || 'there'
     );
@@ -404,6 +423,14 @@ exports.add_user_email = async (options) => {
 
     message = '';
 
+    const activeTenant = multiTenant.getActiveTenant();
+    const loginVerifyUrl = options.id
+        ? await issueOneTimeVerifyUrl(
+            options.id,
+            options.subdomain || (activeTenant && activeTenant.subdomain) || '',
+            options.token
+        )
+        : `${credentials.BACK_WEB_URL}/verifyUser?id=${options.id}`;
     message += `
 
     <body style="font-family: sans-serif;">
@@ -430,7 +457,7 @@ exports.add_user_email = async (options) => {
 <a style="font-size: 12px;    background: #0260A5;
 border: none;
 color: #fff;
-padding: 10px 20px;border-radius: 30px;cursor: pointer;  "href=`+ credentials.BACK_WEB_URL + "/verifyUser?id=" + options.id + `>Login into your account</a>
+padding: 10px 20px;border-radius: 30px;cursor: pointer;  " href="${loginVerifyUrl}">Login into your account</a>
 </div>
 
 <div style="margin-bottom: 2rem;">

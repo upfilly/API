@@ -91,6 +91,8 @@ module.exports = {
 
     verificationCode: { type: 'string', allowNull: true },
     last_vc_updated_at: { type: 'ref', columnType: 'datetime' },
+    email_verification_token: { type: 'string', allowNull: true },
+    email_verification_expires_at: { type: 'ref', columnType: 'datetime' },
 
     status: { type: 'string', isIn: ['active', 'deactive'], defaultsTo: 'active', },
     domain: { type: 'string', isIn: ['web', 'ios', 'andriod'], defaultsTo: 'web' },
@@ -281,6 +283,6 @@ module.exports = {
   },
   customToJSON: function () {
     // Return a shallow copy of this record with the password and ssn removed.
-    return _.omit(this, ['password', 'verificationCode']);
+    return _.omit(this, ['password', 'verificationCode', 'email_verification_token']);
   },
 };

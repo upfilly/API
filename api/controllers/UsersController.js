@@ -677,40 +677,156 @@ async function findUserTenantContext(userId) {
   return null;
 }
 
+function escapeHtml(value) {
+  return String(value || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function sendExpiredVerificationResponse(req, res, frontBaseUrl, message) {
+  const safeMessage =
+    message ||
+    "This verification link has expired or has already been used. Each verification email link can only be accessed once.";
+  if (res && typeof res.set === "function") {
+    res.set({
+      "Cache-Control": "no-store, no-cache, must-revalidate, private",
+      Pragma: "no-cache",
+      Expires: "0",
+    });
+  }
+  const acceptHeader = String(
+    (req && req.headers && req.headers.accept) || ""
+  ).toLowerCase();
+  const prefersHtml =
+    acceptHeader.includes("text/html") &&
+    !acceptHeader.startsWith("application/json");
+  if (prefersHtml && res && typeof res.send === "function") {
+    const portalHref = escapeHtml(frontBaseUrl || getVerifyRedirectBase(null));
+    return res
+      .status(410)
+      .type("html")
+      .send(`<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Verification Link Expired</title>
+</head>
+<body style="font-family: sans-serif; background: #f5f7fb; margin: 0; padding: 40px 16px; color: #1f2937;">
+  <div style="max-width: 460px; margin: 40px auto; background: #ffffff; border-radius: 12px; padding: 32px; box-shadow: 0 8px 24px rgba(0,0,0,0.08); text-align: center;">
+    <h2 style="margin: 0 0 12px; color: #b91c1c;">Verification Link Expired</h2>
+    <p style="margin: 0 0 24px; line-height: 1.5; color: #4b5563;">${escapeHtml(safeMessage)}</p>
+    <a href="${portalHref}" style="display: inline-block; background: #0260A5; color: #ffffff; text-decoration: none; padding: 10px 24px; border-radius: 24px; font-size: 14px;">Go to Login</a>
+  </div>
+</body>
+</html>`);
+  }
+  return response.failed(null, safeMessage, req, res);
+}
+
 /**
- * Mark a resolved user record verified and redirect to the appropriate portal path.
+ * Mark a resolved user record verified once using a single-use token and expire the verification session immediately.
  */
-async function completeVerifyUser(get_user, id, tenant, res) {
-  if (!get_user) {
-    throw constants.user.INVALID_ID;
+async function completeVerifyUser(get_user, id, tenant, res, req) {
+  if (res && typeof res.set === "function") {
+    res.set({
+      "Cache-Control": "no-store, no-cache, must-revalidate, private",
+      Pragma: "no-cache",
+      Expires: "0",
+    });
   }
 
   const resolvedTenant =
-    tenant || (get_user.sub_domain ? { subdomain: get_user.sub_domain } : null);
+    tenant ||
+    (get_user && get_user.sub_domain ? { subdomain: get_user.sub_domain } : null);
   const frontBaseUrl = getVerifyRedirectBase(resolvedTenant);
 
-  if (get_user.isVerified == "Y") {
-    if (get_user.role == "brand") {
-      return res.redirect(`${frontBaseUrl}/dashboard?id=${get_user.id}`);
-    }
-    if (
-      [
-        "affiliate",
-        "team",
-        "customer",
-        "operator",
-        "analyzer",
-        "publisher",
-        "staff",
-      ].includes(get_user.role)
-    ) {
-      return res.redirect(`${frontBaseUrl}`);
-    }
+  if (!get_user) {
+    return sendExpiredVerificationResponse(
+      req,
+      res,
+      frontBaseUrl,
+      "This verification link has expired or is no longer valid."
+    );
   }
 
-  const update_user = await Users.updateOne({ id: id }, { isVerified: "Y" });
+  const providedToken = String(
+    (req && typeof req.param === "function" ? req.param("token") : "") || ""
+  ).trim();
+
+  if (get_user.isVerified == "Y") {
+    if (get_user.email_verification_token) {
+      await Users.updateOne(
+        { id: id },
+        {
+          email_verification_token: null,
+          email_verification_expires_at: null,
+        }
+      );
+    }
+    return sendExpiredVerificationResponse(
+      req,
+      res,
+      frontBaseUrl,
+      "This verification link has already been used and has expired."
+    );
+  }
+
+  if (
+    !providedToken ||
+    !get_user.email_verification_token ||
+    get_user.email_verification_token !== providedToken
+  ) {
+    return sendExpiredVerificationResponse(
+      req,
+      res,
+      frontBaseUrl,
+      "This verification link has expired or is no longer valid."
+    );
+  }
+
+  if (
+    get_user.email_verification_expires_at &&
+    Date.now() > new Date(get_user.email_verification_expires_at).getTime()
+  ) {
+    await Users.updateOne(
+      { id: id },
+      {
+        email_verification_token: null,
+        email_verification_expires_at: null,
+      }
+    );
+    return sendExpiredVerificationResponse(
+      req,
+      res,
+      frontBaseUrl,
+      "This verification link has expired. Please request a new verification email."
+    );
+  }
+
+  const update_user = await Users.updateOne(
+    {
+      id: id,
+      isVerified: { "!=": "Y" },
+      email_verification_token: providedToken,
+    },
+    {
+      isVerified: "Y",
+      email_verification_token: null,
+      email_verification_expires_at: null,
+      token_invalidated_at: new Date(),
+    }
+  );
   if (!update_user) {
-    throw constants.COMMON.SERVER_ERROR;
+    return sendExpiredVerificationResponse(
+      req,
+      res,
+      frontBaseUrl,
+      "This verification link has already been used and has expired."
+    );
   }
 
   if (
@@ -3941,9 +4057,26 @@ module.exports = {
 
   verifyUser: async (req, res) => {
     try {
+      // Do not consume single-use verification tokens on HTTP HEAD prefetch checks.
+      if (req.method === "HEAD") {
+        if (res && typeof res.set === "function") {
+          res.set({
+            "Cache-Control": "no-store, no-cache, must-revalidate, private",
+            Pragma: "no-cache",
+            Expires: "0",
+          });
+        }
+        return res.status(200).end();
+      }
+
       const id = req.param("id");
       if (!id) {
-        throw constants.user.ID_REQUIRED;
+        return sendExpiredVerificationResponse(
+          req,
+          res,
+          getVerifyRedirectBase(req.tenant || null),
+          "This verification link has expired or is no longer valid."
+        );
       }
 
       const directUser = await Users.findOne({ id: id });
@@ -3952,13 +4085,19 @@ module.exports = {
           directUser,
           id,
           req.tenant || null,
-          res
+          res,
+          req
         );
       }
 
       const tenantCtx = await findUserTenantContext(id);
       if (!tenantCtx) {
-        throw constants.user.INVALID_ID;
+        return sendExpiredVerificationResponse(
+          req,
+          res,
+          getVerifyRedirectBase(null),
+          "This verification link has expired or is no longer valid."
+        );
       }
 
       return await multiTenant.runWithTenant(
@@ -3969,7 +4108,13 @@ module.exports = {
         },
         async () => {
           const tenantUser = await Users.findOne({ id: id });
-          return completeVerifyUser(tenantUser, id, tenantCtx.tenant, res);
+          return completeVerifyUser(
+            tenantUser,
+            id,
+            tenantCtx.tenant,
+            res,
+            req
+          );
         }
       );
     } catch (error) {
