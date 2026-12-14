@@ -699,7 +699,7 @@ module.exports = {
 
       if (typeof Tenants !== 'undefined') {
         try {
-          await Tenants.updateOne({ id: tenantId }).set(updatePayload);
+          await Tenants.updateOne({ id: tenantId }).set({ ...updatePayload });
         } catch (e) {}
       }
 
@@ -893,7 +893,7 @@ module.exports = {
 
       if (typeof Tenants !== 'undefined') {
         try {
-          await Tenants.updateOne({ id: tenantId }).set(updatePayload);
+          await Tenants.updateOne({ id: tenantId }).set({ ...updatePayload });
         } catch (e) {}
       }
 
@@ -1934,7 +1934,7 @@ async function applyTenantStatusAndApproval({ tenantId, status, planStatus, requ
   }
   if (typeof Tenants !== 'undefined') {
     try {
-      await Tenants.updateOne({ id: resolvedTenantId }).set(updatePayload);
+      await Tenants.updateOne({ id: resolvedTenantId }).set({ ...updatePayload });
     } catch (e) {}
   }
 

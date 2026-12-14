@@ -4179,7 +4179,7 @@ module.exports = {
         // await Emails.updatePasswordEmail(emailPayload);
       }
 
-      let update_user = await Users.updateOne({ id: id }, req.body);
+      let update_user = await Users.updateOne({ id: id }, { ...req.body });
       if (update_user) {
         var tax_payload = {
           social_security_number: social_security_number,
