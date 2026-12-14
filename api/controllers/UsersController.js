@@ -24,6 +24,7 @@ const OAuth2Client = google.auth.OAuth2;
 const stripe = require("stripe")(credentials.PAYMENT_INFO.SECREATKEY);
 const multiTenant = require("../utils/multiTenant");
 const tenantHost = require("../services/tenantHost.service");
+const tenantProfileSync = require("../services/tenantProfileSync.service");
 
 /**
  * Resolve frontend portal base URL for verification redirects.
@@ -4235,6 +4236,22 @@ module.exports = {
                 res
               );
             }
+          }
+        }
+
+        // Sync tenant owner's edited profile (image, contact, branding, social, etc.) back to Master tenants & users
+        if (req.tenant && tenantProfileSync.isTenantOwnerUser(update_user, req.tenant, get_user.email)) {
+          try {
+            const masterDb = await multiTenant.getMasterDb();
+            await tenantProfileSync.syncOwnerProfileToMaster({
+              tenant: req.tenant,
+              updatedUser: update_user,
+              previousEmail: get_user.email,
+              reqBody: req.body,
+              masterDb
+            });
+          } catch (syncErr) {
+            console.warn("editProfile: Failed syncing tenant profile to master:", syncErr.message);
           }
         }
 

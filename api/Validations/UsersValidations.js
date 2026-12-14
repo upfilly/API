@@ -384,6 +384,7 @@ exports.editProfile = async (req, res, next) => {
         mobileNo: Joi.string().optional().allow("").min(5).max(12),
         image: Joi.string().optional().allow(""),
         gender: Joi.string().optional().allow(null),
+        baseImg: Joi.string().optional().allow(""),
         address: Joi.string().optional().allow(""),
         country: Joi.string().optional().allow(""),
         state: Joi.string().optional().allow(""),

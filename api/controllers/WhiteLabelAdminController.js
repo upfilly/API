@@ -13,6 +13,7 @@
 const multiTenant = require('../utils/multiTenant');
 const tenantProvision = require('../services/tenantProvision.service');
 const tenantHost = require('../services/tenantHost.service');
+const tenantProfileSync = require('../services/tenantProfileSync.service');
 const response = require('../services/Response');
 const Emails = require('../Emails/index');
 
@@ -363,6 +364,7 @@ module.exports = {
           request_status: t.request_status || 'pending',
           reason: t.reason || null,
           profile_completed: !!t.profile_completed,
+          image: t.image || (t.branding && t.branding.logo_url) || '',
           createdAt: t.createdAt,
           updatedAt: t.updatedAt
         };
@@ -423,14 +425,7 @@ module.exports = {
             operationalStats.brands_count = await tenantDb.collection('users').countDocuments({ role: 'brand', isDeleted: { $ne: true } });
             operationalStats.affiliates_count = await tenantDb.collection('users').countDocuments({ role: 'affiliate', isDeleted: { $ne: true } });
             operationalStats.campaigns_count = await tenantDb.collection('campaign').countDocuments({ isDeleted: { $ne: true } });
-            tenantAdminUser = await tenantDb.collection('users').findOne({
-              $or: [
-                { email: tenant.admin_email },
-                { role: 'admin' },
-                { role: 'super_admin' },
-                { role: 'brand' }
-              ]
-            });
+            tenantAdminUser = await tenantProfileSync.findTenantOwnerInDb(tenantDb, tenant);
           }
         } catch (dbErr) {
           sails.log.warn(`Could not connect to tenant DB '${tenant.db_name}' for operational stats:`, dbErr.message);
@@ -479,7 +474,16 @@ module.exports = {
         dialCode: tenant.dialCode || (tenantAdminUser && tenantAdminUser.dialCode) || '+1',
         pincode: tenant.pincode || (tenantAdminUser && tenantAdminUser.pincode) || '',
         website: tenant.company_website || tenant.website || (tenantAdminUser && tenantAdminUser.website) || '',
-        social_media_platforms: tenant.social_media_platforms || (tenantAdminUser && tenantAdminUser.social_media_platforms) || []
+        social_media_platforms: tenant.social_media_platforms || (tenantAdminUser && tenantAdminUser.social_media_platforms) || [],
+        timezone: tenant.timezone || (tenantAdminUser && tenantAdminUser.timezone) || '',
+        currencies: tenant.currencies || (tenantAdminUser && tenantAdminUser.currencies) || [],
+        logo1: tenant.logo1 || (tenantAdminUser && tenantAdminUser.logo1) || '',
+        affiliateSignupText: tenant.affiliateSignupText || (tenantAdminUser && tenantAdminUser.affiliateSignupText) || '',
+        payout_amount: tenant.payout_amount !== undefined ? tenant.payout_amount : (tenantAdminUser && tenantAdminUser.payout_amount) || '',
+        propertyType: tenant.propertyType || (tenantAdminUser && tenantAdminUser.propertyType) || [],
+        affiliate_website: tenant.affiliate_website || (tenantAdminUser && tenantAdminUser.affiliate_website) || [],
+        sub_category_id: tenant.sub_category_id || (tenantAdminUser && tenantAdminUser.sub_category_id) || [],
+        sub_child_category_id: tenant.sub_child_category_id || (tenantAdminUser && tenantAdminUser.sub_child_category_id) || []
       };
 
       return res.status(200).json({
@@ -553,11 +557,17 @@ module.exports = {
         updatePayload.email = cleanEmail;
       }
 
-      // 3. Phone Mapping
-      const phone = req.body.phone !== undefined ? req.body.phone : req.body.mobileNo;
-      if (phone !== undefined) {
-        updatePayload.phone = phone;
-        updatePayload.mobileNo = phone;
+      // 3. Phone Mapping (keep mobileNo clean if phone has redundant prefix)
+      if (req.body.mobileNo !== undefined) {
+        updatePayload.mobileNo = req.body.mobileNo;
+      }
+      if (req.body.phone !== undefined) {
+        updatePayload.phone = req.body.phone;
+        if (updatePayload.mobileNo === undefined) {
+          updatePayload.mobileNo = req.body.phone;
+        }
+      } else if (updatePayload.mobileNo !== undefined) {
+        updatePayload.phone = updatePayload.mobileNo;
       }
       if (req.body.dialCode !== undefined) updatePayload.dialCode = req.body.dialCode;
 
@@ -587,10 +597,12 @@ module.exports = {
 
       // 6. User Profile / Social / Form Fields
       const profileFields = [
-        'gender', 'userName', 'image', 'description', 'tags', 'address', 'city', 'country',
-        'pincode', 'category_id', 'social_media_platforms', 'instagram_username',
-        'instagram_profile_link', 'youtube_username', 'youtube_profile_link',
-        'twitter_username', 'twitter_profile_link', 'linkedin_username', 'linkedin_profile_link'
+        'gender', 'userName', 'image', 'logo1', 'description', 'tags', 'address', 'city', 'country',
+        'pincode', 'category_id', 'sub_category_id', 'sub_child_category_id', 'social_media_platforms',
+        'instagram_username', 'instagram_profile_link', 'youtube_username', 'youtube_profile_link',
+        'twitter_username', 'twitter_profile_link', 'linkedin_username', 'linkedin_profile_link',
+        'timezone', 'currencies', 'defaultCurrency', 'affiliateSignupText', 'payout_amount',
+        'propertyType', 'affiliate_website'
       ];
       for (const pf of profileFields) {
         if (req.body[pf] !== undefined) {
@@ -691,80 +703,25 @@ module.exports = {
         } catch (e) {}
       }
 
-      // 12. Synchronize Admin User in Dedicated Tenant Database
-      const effectiveDbName = tenant.db_name;
-      if (effectiveDbName) {
+      // 12 & 13. Synchronize Admin User in Dedicated Tenant DB and Master Users collection
+      let tenantDb = null;
+      if (tenant.db_name) {
         try {
-          const tenantDb = await multiTenant.ensureTenantConnection(effectiveDbName);
-          if (tenantDb) {
-            const userFilter = {
-              $or: [
-                { email: tenant.admin_email },
-                { role: 'admin' },
-                { role: 'super_admin' },
-                { role: 'brand' }
-              ]
-            };
-            const existingUser = await tenantDb.collection('users').findOne(userFilter);
-            if (existingUser) {
-              const tenantUserUpdate = { updatedAt: new Date() };
-              if (updatePayload.first_name) tenantUserUpdate.firstName = updatePayload.first_name;
-              if (updatePayload.last_name) tenantUserUpdate.lastName = updatePayload.last_name;
-              if (updatePayload.admin_name) tenantUserUpdate.fullName = updatePayload.admin_name;
-              if (updatePayload.admin_email) tenantUserUpdate.email = updatePayload.admin_email;
-              if (updatePayload.phone) {
-                tenantUserUpdate.phone = updatePayload.phone;
-                tenantUserUpdate.mobileNo = updatePayload.phone;
-              }
-              if (updatePayload.dialCode) tenantUserUpdate.dialCode = updatePayload.dialCode;
-              if (updatePayload.gender !== undefined) tenantUserUpdate.gender = updatePayload.gender;
-              if (updatePayload.image !== undefined) tenantUserUpdate.image = updatePayload.image;
-              if (updatePayload.description !== undefined) tenantUserUpdate.description = updatePayload.description;
-              if (updatePayload.tags !== undefined) tenantUserUpdate.tags = updatePayload.tags;
-              if (updatePayload.address !== undefined) tenantUserUpdate.address = updatePayload.address;
-              if (updatePayload.city !== undefined) tenantUserUpdate.city = updatePayload.city;
-              if (updatePayload.country !== undefined) tenantUserUpdate.country = updatePayload.country;
-              if (updatePayload.pincode !== undefined) tenantUserUpdate.pincode = updatePayload.pincode;
-              if (updatePayload.website !== undefined) tenantUserUpdate.website = updatePayload.website;
-              if (updatePayload.userName !== undefined) tenantUserUpdate.userName = updatePayload.userName;
-              if (updatePayload.social_media_platforms !== undefined) tenantUserUpdate.social_media_platforms = updatePayload.social_media_platforms;
-              if (updatePayload.paymentMethodType !== undefined) tenantUserUpdate.paymentMethodType = updatePayload.paymentMethodType;
-              if (updatePayload.request_status !== undefined) tenantUserUpdate.request_status = updatePayload.request_status;
-              if (updatePayload.reason !== undefined) tenantUserUpdate.reason = updatePayload.reason;
-              if (updatePayload.status) {
-                tenantUserUpdate.status = (updatePayload.status === 'suspended') ? 'deactive' : updatePayload.status;
-              }
-
-              await tenantDb.collection('users').updateOne({ _id: existingUser._id }, { $set: tenantUserUpdate });
-            }
-          }
+          tenantDb = await multiTenant.ensureTenantConnection(tenant.db_name, tenant.db_connection_uri);
         } catch (dbSyncErr) {
-          sails.log.warn('Could not sync user in tenant DB:', dbSyncErr.message);
+          sails.log.warn('Could not connect to tenant DB for sync:', dbSyncErr.message);
         }
       }
-
-      // 13. Synchronize in Master DB users (if user exists there)
-      if (masterDb) {
-        try {
-          const masterUser = await masterDb.collection('users').findOne({ email: tenant.admin_email });
-          if (masterUser) {
-            const masterUserUpdate = { updatedAt: new Date() };
-            if (updatePayload.first_name) masterUserUpdate.firstName = updatePayload.first_name;
-            if (updatePayload.last_name) masterUserUpdate.lastName = updatePayload.last_name;
-            if (updatePayload.admin_name) masterUserUpdate.fullName = updatePayload.admin_name;
-            if (updatePayload.admin_email) masterUserUpdate.email = updatePayload.admin_email;
-            if (updatePayload.phone) {
-              masterUserUpdate.phone = updatePayload.phone;
-              masterUserUpdate.mobileNo = updatePayload.phone;
-            }
-            if (updatePayload.dialCode) masterUserUpdate.dialCode = updatePayload.dialCode;
-            if (updatePayload.paymentMethodType !== undefined) masterUserUpdate.paymentMethodType = updatePayload.paymentMethodType;
-            if (updatePayload.status) {
-              masterUserUpdate.status = (updatePayload.status === 'suspended') ? 'deactive' : updatePayload.status;
-            }
-            await masterDb.collection('users').updateOne({ _id: masterUser._id }, { $set: masterUserUpdate });
-          }
-        } catch (muErr) {}
+      try {
+        await tenantProfileSync.syncTenantToOwnerRecords({
+          tenant,
+          updatePayload,
+          previousEmail: tenant.admin_email,
+          masterDb,
+          tenantDb
+        });
+      } catch (syncErr) {
+        sails.log.warn('Could not sync tenant profile to owner records:', syncErr.message);
       }
 
       // Fetch refreshed tenant
