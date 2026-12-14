@@ -6,11 +6,62 @@
  */
 const constantObj = sails.config.constants;
 const fs = require('fs');
+const path = require('path');
 // const sharp = require('sharp');
 const safeCred = require('../../config/local');
 const response = require('../services/Response');
 const constants = require('../../config/constants').constants;
 const CSC = require('country-state-city');
+
+function ensureUploadDirs(modelName, includeThumbnails) {
+  const rootpath = process.cwd();
+  const assetsDir = path.join(rootpath, 'assets', 'images', modelName);
+  const tmpDir = path.join(rootpath, '.tmp', 'public', 'images', modelName);
+  fs.mkdirSync(assetsDir, { recursive: true });
+  fs.mkdirSync(tmpDir, { recursive: true });
+  if (includeThumbnails) {
+    fs.mkdirSync(path.join(assetsDir, 'thumbnail', '200'), { recursive: true });
+    fs.mkdirSync(path.join(assetsDir, 'thumbnail', '300'), { recursive: true });
+    fs.mkdirSync(path.join(assetsDir, 'thumbnail', '500'), { recursive: true });
+  }
+}
+
+function getImageExtension(element) {
+  const rawType = element && typeof element.type === 'string' ? element.type : '';
+  const typeArr = rawType.split('/');
+  let fileExt = typeArr[1] || '';
+  if (fileExt === 'vnd.microsoft.icon') {
+    fileExt = 'ico';
+  }
+  return fileExt;
+}
+
+async function persistUploadedImage(element, modelName, allowedExts, invalidMsg) {
+  const fileExt = getImageExtension(element);
+  if (!allowedExts.includes(fileExt.toLowerCase())) {
+    if (element && element.fd) {
+      await fs.promises.unlink(element.fd).catch(() => {});
+    }
+    const invalidErr = new Error(invalidMsg);
+    invalidErr.statusCode = 404;
+    throw invalidErr;
+  }
+
+  const name = generateName();
+  const fileName = `${name}.${fileExt}`;
+  const data = await fs.promises.readFile(element.fd);
+  const assetsDest = path.join('assets', 'images', modelName, fileName);
+  const tmpDest = path.join('.tmp', 'public', 'images', modelName, fileName);
+  await Promise.all([
+    fs.promises.writeFile(assetsDest, data),
+    fs.promises.writeFile(tmpDest, data),
+  ]);
+  await fs.promises.unlink(element.fd).catch(() => {});
+  return {
+    fileName,
+    imagePath: `assets/images/${modelName}/${fileName}`,
+  };
+}
 
 generateName = function () {
   // action are perform to generate random name for every file
@@ -25,28 +76,8 @@ generateName = function () {
 module.exports = {
 
   uploadImage: async (req, res) => {
-    var modelName = req.param('modelName');
-
-    // define folders path
-    var rootpath = process.cwd();
-    var fullpath = rootpath + "/assets/images/" + modelName;
-    var fullpaththumbnail =
-      rootpath + "/assets/images/" + modelName + "/thumbnail";
-    var fullpath200 =
-      rootpath + "/assets/images/" + modelName + "/thumbnail/200";
-    var fullpath300 =
-      rootpath + "/assets/images/" + modelName + "/thumbnail/300";
-    var fullpath500 =
-      rootpath + "/assets/images/" + modelName + "/thumbnail/500";
-
-    //Check image upload folder is exists or not. If not create all folders
-    if (fs.existsSync(fullpath) == false) {
-      fs.mkdirSync(fullpath);
-      fs.mkdirSync(fullpaththumbnail);
-      fs.mkdirSync(fullpath200);
-      fs.mkdirSync(fullpath300);
-      fs.mkdirSync(fullpath500);
-    }
+    const modelName = path.basename(String(req.param('modelName') || 'users').trim()) || 'users';
+    ensureUploadDirs(modelName, true);
 
     try {
       req
@@ -54,135 +85,66 @@ module.exports = {
         .upload(
           { maxBytes: 5242880, dirname: '../../assets/images/' + modelName },
           async (err, file) => {
-            ////(file)
-            if (err) {
-              if (err.code == 'E_EXCEEDS_UPLOAD_LIMIT') {
-                return res.status(404).json({
+            try {
+              if (err) {
+                if (err.code == 'E_EXCEEDS_UPLOAD_LIMIT') {
+                  return res.status(404).json({
+                    success: false,
+                    error: {
+                      code: 404,
+                      message: 'Image size must be less than 5 MB',
+                    },
+                  });
+                }
+                return res.status(400).json({
                   success: false,
                   error: {
-                    code: 404,
-                    message: 'Image size must be less than 5 MB',
+                    code: 400,
+                    message: err.message || '' + err,
                   },
                 });
               }
+
+              if (!Array.isArray(file) || file.length === 0) {
+                return res.status(400).json({
+                  success: false,
+                  error: {
+                    code: 400,
+                    message: 'No image file provided.',
+                  },
+                });
+              }
+
+              const responseData = {};
+              const allowedExts = ['jpeg', 'jpg', 'png', 'ico'];
+              for (const element of file) {
+                const saved = await persistUploadedImage(
+                  element,
+                  modelName,
+                  allowedExts,
+                  (constantObj && constantObj.user && constantObj.user.INVALID_FILE_TYPE) ||
+                    (constants && constants.user && constants.user.INVALID_FILE_TYPE) ||
+                    'Invalid file type.'
+                );
+                responseData.fullpath = saved.fileName;
+                responseData.imagePath = saved.imagePath;
+              }
+
+              return res.json({
+                success: true,
+                code: 200,
+                data: responseData,
+              });
+            } catch (uploadErr) {
+              const statusCode = uploadErr.statusCode || 400;
+              return res.status(statusCode).json({
+                success: false,
+                error: {
+                  code: statusCode,
+                  message: uploadErr.message || '' + uploadErr,
+                },
+              });
             }
-
-            var responseData = {};
-
-            file.forEach(async (element, index) => {
-
-              var name = generateName();
-              //(element.fd);
-              typeArr = element.type.split('/');
-              fileExt = typeArr[1];
-              if (fileExt == 'vnd.microsoft.icon') {
-                fileExt = 'ico'
-              }
-
-              if (
-                fileExt === 'jpeg' ||
-                fileExt === 'JPEG' ||
-                fileExt === 'JPG' ||
-                fileExt === 'jpg' ||
-                fileExt === 'PNG' ||
-                fileExt === 'png' ||
-                fileExt === 'ico' ||
-                fileExt === 'ICO'
-              ) {
-                fs.readFile(file[index].fd, async (err, data) => {
-
-                  if (err) {
-                    return res.status(403).json({
-                      success: false,
-                      error: {
-                        code: 403,
-                        message: err,
-                      },
-                    });
-                  } else {
-                    if (data) {
-                      var path = file[index].fd;
-                      fs.writeFile(
-                        'assets/images/' +
-                        modelName +
-                        '/' +
-                        name +
-                        '.' +
-                        fileExt,
-                        data,
-
-                        function (err, image) {
-                          if (err) {
-                            //(err);
-                            return res.status(400).json({
-                              success: false,
-                              error: {
-                                code: 400,
-                                message: err,
-                              },
-                            });
-
-                          }
-                        }
-                      );
-                      fs.writeFile(
-                        './.tmp/public/images/' +
-                        modelName +
-                        '/' +
-                        name +
-                        '.' +
-                        fileExt,
-                        data,
-
-                        async function (err, image) {
-                          if (err) {
-                            //(err);
-                            return res.status(400).json({
-                              success: false,
-                              error: {
-                                code: 400,
-                                message: err,
-                              },
-                            });
-
-                          }
-                        }
-                      );
-
-                      responseData.fullpath = name + '.' + fileExt;
-                      responseData.imagePath =
-                        'assets/images/' + modelName + '/' + name + '.' + fileExt;
-                      // //(responseData ,"responsedata");
-
-                      if (index == file.length - 1) {
-
-                        fs.unlink(file[index].fd, function (err) {
-                          if (err) {
-                            //(err, "unlink not done")
-                          }
-                        });
-
-                        await new Promise(resolve => setTimeout(resolve, 6000));
-
-                        return res.json({
-                          success: true,
-                          code: 200,
-                          data: responseData,
-                        });
-                      }
-                    }
-                  }
-                }); //end of loop
-              } else {
-                return res.status(404).json({
-                  success: false,
-                  error: {
-                    code: 404,
-                    message: constantObj.user.INVALID_FILE_TYPE,
-                  },
-                });
-              }
-            });
           }
         );
     } catch (err) {
@@ -193,15 +155,8 @@ module.exports = {
     }
   },
   uploadMultipleImage: async (req, res) => {
-
-    var modelName = req.param('modelName');
-    var rootpath = process.cwd();
-    var fullpath = rootpath + "/assets/images/" + modelName;
-
-    //Check image upload folder is exists or not. If not create all folders
-    if (fs.existsSync(fullpath) == false) {
-      fs.mkdirSync(fullpath);
-    }
+    const modelName = path.basename(String(req.param('modelName') || 'users').trim()) || 'users';
+    ensureUploadDirs(modelName, false);
 
     try {
       req
@@ -209,144 +164,75 @@ module.exports = {
         .upload(
           { maxBytes: 5242880, dirname: '../../assets/images/' + modelName },
           async (err, file) => {
-            ////(file)
-            if (err) {
-              if (err.code == 'E_EXCEEDS_UPLOAD_LIMIT') {
-                return res.status(404).json({
+            try {
+              if (err) {
+                if (err.code == 'E_EXCEEDS_UPLOAD_LIMIT') {
+                  return res.status(404).json({
+                    success: false,
+                    error: {
+                      code: 404,
+                      message: 'Image size must be less than 5 MB',
+                    },
+                  });
+                }
+                return res.status(400).json({
                   success: false,
                   error: {
-                    code: 404,
-                    message: 'Image size must be less than 5 MB',
+                    code: 400,
+                    message: err.message || '' + err,
                   },
                 });
               }
+
+              if (!Array.isArray(file) || file.length === 0) {
+                return res.status(400).json({
+                  success: false,
+                  error: {
+                    code: 400,
+                    message: 'No image file provided.',
+                  },
+                });
+              }
+
+              const fullpath = [];
+              const resImagePath = [];
+              const imageRealName = [];
+              const allowedExts = ['jpeg', 'jpg', 'png'];
+
+              for (const element of file) {
+                imageRealName.push(element.filename);
+                const saved = await persistUploadedImage(
+                  element,
+                  modelName,
+                  allowedExts,
+                  constants.COMMON.NOT_VALID_FILE
+                );
+                fullpath.push(saved.fileName);
+                resImagePath.push(saved.imagePath);
+              }
+
+              return res.json({
+                success: true,
+                code: 200,
+                data: {
+                  fullPath: resImagePath,
+                  imagePath: fullpath,
+                  imageRealName: imageRealName,
+                },
+              });
+            } catch (uploadErr) {
+              const statusCode = uploadErr.statusCode || 400;
+              return res.status(statusCode).json({
+                success: false,
+                error: {
+                  code: statusCode,
+                  message: uploadErr.message || '' + uploadErr,
+                },
+              });
             }
-
-            let fullpath = []
-            let resImagePath = []
-            let imageRealName = []
-
-            file.forEach(async (element, index) => {
-              imageRealName.push(element.filename)
-              var name = generateName();
-
-              //(element.fd);
-              typeArr = element.type.split('/');
-              fileExt = typeArr[1];
-
-              if (
-                fileExt === 'jpeg' ||
-                fileExt === 'JPEG' ||
-                fileExt === 'JPG' ||
-                fileExt === 'jpg' ||
-                fileExt === 'PNG' ||
-                fileExt === 'png'
-              ) {
-                fs.readFile(file[index].fd, async (err, data) => {
-                  if (err) {
-                    return res.status(403).json({
-                      success: false,
-                      error: {
-                        code: 403,
-                        message: err,
-                      },
-                    });
-                  } else {
-                    if (data) {
-                      var path = file[index].fd;
-                      fs.writeFile(
-                        'assets/images/' +
-                        modelName +
-                        '/' +
-                        name +
-                        '.' +
-                        fileExt,
-                        data,
-
-                        function (err, image) {
-                          if (err) {
-                            //(err);
-                            return res.status(400).json({
-                              success: false,
-                              error: {
-                                code: 400,
-                                message: err,
-                              },
-                            });
-
-                          }
-                        }
-                      );
-                      fs.writeFile(
-                        './.tmp/public/images/' +
-                        modelName +
-                        '/' +
-                        name +
-                        '.' +
-                        fileExt,
-                        data,
-
-                        async function (err, image) {
-                          if (err) {
-                            //(err);
-                            return res.status(400).json({
-                              success: false,
-                              error: {
-                                code: 400,
-                                message: err,
-                              },
-                            });
-
-                          }
-                        }
-                      );
-
-                      fullpath.push(name + '.' + fileExt);
-                      resImagePath.push('assets/images/' + modelName + '/' + name + '.' + fileExt)
-
-                      // responseData.imagePath =
-                      //   'assets/images/' + modelName + '/' + name + '.' + fileExt;
-                      // //(responseData ,"responsedata");
-
-
-
-                      if (file.length > 0) {
-
-                        fs.unlink(file[index].fd, function (err) {
-                          if (err) {
-                            //(err, "unlink not done")
-                          }
-                        });
-
-                        await new Promise(resolve => setTimeout(resolve, 6000));
-
-                        return res.json({
-                          "success": true,
-                          "code": 200,
-                          "data": {
-                            "fullPath": resImagePath,
-                            "imagePath": fullpath,
-                            "imageRealName": imageRealName
-                          }
-                        });
-                      }
-                    }
-                  }
-                }); //end of loop
-              } else {
-                return res.status(404).json({
-                  success: false,
-                  error: {
-                    code: 404,
-                    message: constants.COMMON.NOT_VALID_FILE,
-                  },
-                });
-              }
-            });
           }
         );
     } catch (err) {
-      //(err);
       return res
         .status(500)
         .json({ success: false, error: { code: 500, message: '' + err } });
