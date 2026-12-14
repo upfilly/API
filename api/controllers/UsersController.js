@@ -4254,6 +4254,9 @@ module.exports = {
       }
 
       //email sned then any affiiate add in group
+      if (req.body.affiliate_group === "") {
+        req.body.affiliate_group = null;
+      }
       if (affiliate_group) {
         const group = await AffiliateManagement.findOne({
           id: affiliate_group,
