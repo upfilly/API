@@ -4163,7 +4163,20 @@ module.exports = {
 
       //------------Updating password if present in payload------------------//
 
-      if (req.body.updated_password && req.identity.role == "admin") {
+      const isBcryptHash = (val) =>
+        typeof val === "string" && /^\$2[aby]\$\d{2}\$/.test(val);
+
+      if (
+        req.body.updated_password &&
+        [
+          "admin",
+          "super_admin",
+          "brand",
+          "white_lable",
+          "white_label",
+          "merchant",
+        ].includes(String((req.identity && req.identity.role) || "").toLowerCase())
+      ) {
         const encryptedPassword = bcrypt.hashSync(
           req.body.updated_password,
           bcrypt.genSaltSync(10)
@@ -4177,6 +4190,18 @@ module.exports = {
         // };
 
         // await Emails.updatePasswordEmail(emailPayload);
+      } else if (
+        typeof req.body.password === "string" &&
+        req.body.password.trim() !== ""
+      ) {
+        if (!isBcryptHash(req.body.password)) {
+          req.body.password = bcrypt.hashSync(
+            req.body.password,
+            bcrypt.genSaltSync(10)
+          );
+        }
+      } else if (req.body.password === "" || req.body.password === null) {
+        delete req.body.password;
       }
 
       let update_user = await Users.updateOne({ id: id }, { ...req.body });

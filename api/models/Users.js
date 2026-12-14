@@ -247,6 +247,13 @@ module.exports = {
     }
   },
   beforeUpdate: function (user, next) {
+    if (
+      typeof user.password === 'string' &&
+      user.password.trim() !== '' &&
+      !/^\$2[aby]\$\d{2}\$/.test(user.password)
+    ) {
+      user.password = bcrypt.hashSync(user.password, bcrypt.genSaltSync(10));
+    }
     if (user.stripe_key) {
       try {
         const CommonServices = require('../services/CommonServices');

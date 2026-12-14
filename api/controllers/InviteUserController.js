@@ -854,31 +854,51 @@ module.exports = {
     }
   },
   changeStatus : async(req,res) =>{
-    const {id,status} = req.body
-    let validation_result = await Validations.InviteUserValidation.changeStatus(
+    try {
+      let validation_result = await Validations.InviteUserValidation.changeStatus(
         req,
         res
       );
       if (validation_result && !validation_result.success) {
         throw validation_result.message;
       }
-    try {
-      const get_invite_data = await InviteUsers.findOne({id:id,isDeleted:false})
-      if(!get_invite_data){
+
+      const { id, status } = req.body;
+      const normalizedStatus = String(status || "").toLowerCase().trim();
+      if (!["active", "deactive"].includes(normalizedStatus)) {
         return res.status(400).json({
-        success: false,
-        error: { code: 400, message: "No Invite found" },
-      });  
+          success: false,
+          error: { code: 400, message: "Status must be 'active' or 'deactive'" },
+        });
       }
-      const userData  = await Users.findOne({id:get_invite_data.user_id,isDeleted:false})
-      if(userData){
-        await Users.updateOne({id:userData.id},{status:status})
+
+      const get_invite_data = await InviteUsers.findOne({ id: id, isDeleted: false });
+      const targetUserId = get_invite_data ? get_invite_data.user_id : id;
+      const userData = targetUserId
+        ? await Users.findOne({ id: targetUserId, isDeleted: false })
+        : null;
+
+      if (!get_invite_data && !userData) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 400, message: "No user or invite found" },
+        });
       }
+
+      if (userData) {
+        const userUpdate = { status: normalizedStatus };
+        if (normalizedStatus === "deactive") {
+          userUpdate.token_invalidated_at = new Date();
+          userUpdate.device_token = "";
+        }
+        await Users.updateOne({ id: userData.id }, userUpdate);
+      }
+
       return res.status(200).json({
         success: true,
         message: "Status change successfully"
       });
-    } catch (error) {
+    } catch (err) {
       return res.status(400).json({
         success: false,
         error: { code: 400, message: "" + err },
