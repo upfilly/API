@@ -423,7 +423,7 @@ module.exports = {
           const tenantDb = await multiTenant.ensureTenantConnection(tenant.db_name, tenant.db_connection_uri);
           if (tenantDb) {
             operationalStats.brands_count = await tenantDb.collection('users').countDocuments({ role: 'brand', isDeleted: { $ne: true } });
-            operationalStats.affiliates_count = await tenantDb.collection('users').countDocuments({ role: 'affiliate', isDeleted: { $ne: true },status:"active" });
+            operationalStats.affiliates_count = await tenantDb.collection('users').countDocuments({ role: 'affiliate', isDeleted: { $ne: true },request_status: { $ne: "rejected" },status:"active" });
             operationalStats.campaigns_count = await tenantDb.collection('campaign').countDocuments({ isDeleted: { $ne: true } });
             tenantAdminUser = await tenantProfileSync.findTenantOwnerInDb(tenantDb, tenant);
           }
