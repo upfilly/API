@@ -2454,8 +2454,13 @@ exports.change_status = async (options) => {
 exports.send_mail_to_affiliate = (options) => {
     // console.log(options, "==options");
     let email = options.email
-    let brand_name = options.brand_name
-    let affiliate_name = options.affiliate_name
+    let brand_name = options.brand_name || 'Brand'
+    let affiliate_name = options.affiliate_name || 'Affiliate'
+    const activeTenant = multiTenant.getActiveTenant();
+    const resolvedTenant = activeTenant || (options.subdomain ? { subdomain: options.subdomain } : null);
+    const loginUrl = resolvedTenant
+        ? tenantHost.buildPortalUrl(resolvedTenant, '/login')
+        : `${String(credentials.FRONT_WEB_URL || '').replace(/\/+$/, '')}/login`;
 
     message = '';
 
@@ -2485,7 +2490,7 @@ exports.send_mail_to_affiliate = (options) => {
  <a style="font-size: 12px;    background: #0260A5;
  border: none;
  color: #fff;
- padding: 10px 20px;border-radius: 30px;cursor: pointer;  "href="${credentials.FRONT_WEB_URL}/login">Go to our website</a>
+ padding: 10px 20px;border-radius: 30px;cursor: pointer;  "href="${loginUrl}">Go to our website</a>
  </div>
  
  <div style="margin-bottom: 2rem;">

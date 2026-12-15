@@ -45,6 +45,27 @@ module.exports = {
           id: data.brand_id,
           isDeleted: false,
         });
+        if (!brand_detail) {
+          throw constants.AFFILIATEINVITE.INVALID_ID;
+        }
+
+        const affiliateUsers = await Promise.all(
+          data.affiliate_id.map((affiliate_id) =>
+            Users.findOne({
+              id: affiliate_id,
+              isDeleted: false,
+            })
+          )
+        );
+        const affiliateById = {};
+        for (let i = 0; i < data.affiliate_id.length; i++) {
+          const affId = String(data.affiliate_id[i]);
+          if (!affiliateUsers[i]) {
+            throw constants.AFFILIATEINVITE.INVALID_ID;
+          }
+          affiliateById[affId] = affiliateUsers[i];
+        }
+
         let associations = await Promise.all(
           data.affiliate_id.map((affiliate_id) => {
             return BrandAffiliateAssociation.create({
@@ -57,7 +78,7 @@ module.exports = {
           })
         );
 
-        let mp = new Map();
+        let mp = {};
 
         for (let i = 0; i < associations.length; i++) {
           mp[associations[i].affiliate_id.toString()] =
@@ -72,62 +93,88 @@ module.exports = {
             brand_id: data.brand_id,
             tags: data.tags,
             addedBy: data.addedBy,
-            association: mp[affiliate_id],
+            association: mp[String(affiliate_id)],
           }).fetch();
 
-          // await AffiliateBrandInvite.create({
-          //   affiliate_id: affiliate_id,
-          //   brand_id: req.identity.id,
-          //   addedBy:req.identity.id
-          // });
-
           if (result1) {
-            if (["operator", "super_user"].includes(req.identity.role)) {
-              let get_account_manager = await Users.findOne({
-                addedBy: req.identity.id,
-                isDeleted: false,
-              });
-              await Services.activityHistoryServices.create_activity_history(
-                req.identity.id,
-                "affiliate_invite",
-                "created",
-                result1,
-                result1,
-                get_account_manager.id ? get_account_manager.id : null
-              );
-            } else if (["brand"].includes(req.identity.role)) {
-              let get_all_admin =
-                await Services.UserServices.get_users_with_role(["admin"]);
-              let get_account_manager = get_all_admin[0].id;
-              await Services.activityHistoryServices.create_activity_history(
-                req.identity.id,
-                "affiliate_invite",
-                "created",
-                result1,
-                result1,
-                get_account_manager ? get_account_manager.id : null
-              );
+            try {
+              if (["operator", "super_user"].includes(req.identity.role)) {
+                let get_account_manager = await Users.findOne({
+                  addedBy: req.identity.id,
+                  isDeleted: false,
+                });
+                await Services.activityHistoryServices.create_activity_history(
+                  req.identity.id,
+                  "affiliate_invite",
+                  "created",
+                  result1,
+                  result1,
+                  get_account_manager && get_account_manager.id
+                    ? get_account_manager.id
+                    : null
+                );
+              } else if (["brand"].includes(req.identity.role)) {
+                let get_all_admin =
+                  await Services.UserServices.get_users_with_role(["admin"]);
+                let get_account_manager =
+                  (get_all_admin && get_all_admin[0] && get_all_admin[0].id) ||
+                  null;
+                await Services.activityHistoryServices.create_activity_history(
+                  req.identity.id,
+                  "affiliate_invite",
+                  "created",
+                  result1,
+                  result1,
+                  get_account_manager
+                );
+              }
+            } catch (historyErr) {
+              console.warn("addInvite: Failed creating activity history:", historyErr.message);
             }
 
-            let affiliateInfo = await Users.findOne({
-              id: result1.affiliate_id,
-              isDeleted: false,
-            });
-            const emailpayload = {
-              email: affiliateInfo.email,
-              brand_name: brand_detail.fullName,
-              affiliate_name: affiliateInfo.fullName,
-            };
+            let affiliateInfo =
+              affiliateById[String(result1.affiliate_id)] ||
+              (await Users.findOne({
+                id: result1.affiliate_id,
+                isDeleted: false,
+              }));
+            const brandDisplayName =
+              brand_detail.fullName ||
+              [brand_detail.firstName, brand_detail.lastName].filter(Boolean).join(" ") ||
+              brand_detail.brand_name ||
+              "Brand";
+            const affiliateDisplayName =
+              (affiliateInfo &&
+                (affiliateInfo.fullName ||
+                  [affiliateInfo.firstName, affiliateInfo.lastName].filter(Boolean).join(" "))) ||
+              "Affiliate";
 
-            let emailSentCheck = await EmailSentSetting.findOne({
-              name: "affiliate invite",
-              isDeleted: false,
-            });
+            if (affiliateInfo && affiliateInfo.email) {
+              const emailpayload = {
+                email: affiliateInfo.email,
+                brand_name: brandDisplayName,
+                affiliate_name: affiliateDisplayName,
+                subdomain:
+                  (req.tenant && req.tenant.subdomain) ||
+                  affiliateInfo.sub_domain ||
+                  brand_detail.sub_domain ||
+                  "",
+              };
 
-            if (emailSentCheck.emailSent == true) {
-              Emails.OnboardingEmails.send_mail_to_affiliate(emailpayload);
-            } else {
-              console.log("emailSent setting is false affiliate invite");
+              let emailSentCheck = await EmailSentSetting.findOne({
+                name: "affiliate invite",
+                isDeleted: false,
+              });
+
+              if (emailSentCheck && emailSentCheck.emailSent == true) {
+                try {
+                  await Emails.OnboardingEmails.send_mail_to_affiliate(emailpayload);
+                } catch (emailErr) {
+                  console.warn("addInvite: Failed sending invite email:", emailErr.message);
+                }
+              } else {
+                console.log("emailSent setting is false affiliate invite");
+              }
             }
           }
         }
@@ -450,7 +497,7 @@ module.exports = {
           id: update_status.addedBy,
           isDeleted: false,
         });
-        if (update_status) {
+        if (update_status && data1 && data1.email) {
           let email_payload = {
             status: update_status.status,
             reason: update_status.reason,
@@ -462,21 +509,25 @@ module.exports = {
             isDeleted: false,
           });
 
-          if (emailSentCheck.emailSent == true) {
-            Emails.OnboardingEmails.change_status_affiliateInvite(
-              email_payload
-            );
+          if (emailSentCheck && emailSentCheck.emailSent == true) {
+            try {
+              await Emails.OnboardingEmails.change_status_affiliateInvite(
+                email_payload
+              );
+            } catch (emailErr) {
+              console.warn("changeStatus: Failed sending status email:", emailErr.message);
+            }
           } else {
             console.log("emailSent setting is false affiliate invite");
           }
-
-          return response.success(
-            null,
-            constants.AFFILIATEINVITE.STATUS_UPDATE,
-            req,
-            res
-          );
         }
+
+        return response.success(
+          null,
+          constants.AFFILIATEINVITE.STATUS_UPDATE,
+          req,
+          res
+        );
       }
       throw constants.COMMON.SERVER_ERROR;
     } catch (error) {
