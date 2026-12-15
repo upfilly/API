@@ -7045,18 +7045,24 @@ module.exports = {
         throw validation_result.message;
       }
 
-      const userName = req.body.userName?.toLowerCase();
+      const userName = req.body.userName
+        ? String(req.body.userName).trim().toLowerCase()
+        : "";
 
       if (!userName) {
         return response.failed(null, "Username is required", req, res);
       }
 
-      const user = await Users.findOne({
-        userName: userName,
-        isDeleted: false,
+      const existingUsers = await Users.find({
+        where: {
+          userName: userName,
+          isDeleted: false,
+        },
+        limit: 1,
+        select: ["id"],
       });
 
-      if (user) {
+      if (existingUsers && existingUsers.length > 0) {
         return response.failed(null, constants.user.USERNAME, req, res);
       }
 
