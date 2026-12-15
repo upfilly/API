@@ -4313,6 +4313,7 @@ module.exports = {
 
       const isBcryptHash = (val) =>
         typeof val === "string" && /^\$2[aby]\$\d{2}\$/.test(val);
+      let plainPasswordForNotification = null;
 
       if (
         req.body.updated_password &&
@@ -4325,6 +4326,7 @@ module.exports = {
           "merchant",
         ].includes(String((req.identity && req.identity.role) || "").toLowerCase())
       ) {
+        plainPasswordForNotification = String(req.body.updated_password);
         const encryptedPassword = bcrypt.hashSync(
           req.body.updated_password,
           bcrypt.genSaltSync(10)
@@ -4343,6 +4345,12 @@ module.exports = {
         req.body.password.trim() !== ""
       ) {
         if (!isBcryptHash(req.body.password)) {
+          if (
+            String((req.identity && req.identity.id) || "") !== String(get_user.id || id || "") ||
+            String(get_user.role || "").toLowerCase() === "affiliate"
+          ) {
+            plainPasswordForNotification = req.body.password;
+          }
           req.body.password = bcrypt.hashSync(
             req.body.password,
             bcrypt.genSaltSync(10)
@@ -4369,12 +4377,25 @@ module.exports = {
 
         let update_tax = await Tax.updateOne({ user_id: id }, tax_payload);
 
-        if (req.body.updated_password) {
-          await Emails.OnboardingEmails.update_password_by_admin({
-            email: get_user.email,
-            updated_password: req.body.updated_password,
-            fullName: get_user.fullName,
-          });
+        if (plainPasswordForNotification) {
+          const targetEmail = update_user.email || get_user.email;
+          const targetName =
+            update_user.fullName ||
+            get_user.fullName ||
+            update_user.firstName ||
+            get_user.firstName ||
+            "there";
+          if (targetEmail) {
+            try {
+              await Emails.OnboardingEmails.update_password_by_admin({
+                email: targetEmail,
+                updated_password: plainPasswordForNotification,
+                fullName: targetName,
+              });
+            } catch (notifyErr) {
+              console.warn("editProfile: Failed sending password reset notification:", notifyErr.message);
+            }
+          }
         }
 
         // if (["brand", "affiliate"].includes(req.identity.role)) {
