@@ -13,6 +13,125 @@ const Services = require("../services/index");
 const ObjectId = require("mongodb").ObjectId;
 const Emails = require("../Emails/index");
 const credentials = require("../../config/local.js"); //sails.config.env.production;
+const multiTenant = require("../utils/multiTenant");
+
+function extractCategoryId(entry) {
+  if (!entry) return "";
+  if (typeof entry === "string") return entry.trim();
+  if (typeof entry === "object") {
+    return String(entry.id || entry._id || entry).trim();
+  }
+  return String(entry).trim();
+}
+
+/**
+ * Resolve category/subcategory/sub-child-category { id, name } entries from Master DB
+ * with fallback to the active datastore model when Master DB is unavailable.
+ */
+async function resolveCategoryEntriesFromMaster(entries, collectionName, fallbackModel) {
+  if (!Array.isArray(entries) || entries.length === 0) return [];
+  const cleanIds = entries.map(extractCategoryId).filter(Boolean);
+  if (cleanIds.length === 0) return [];
+
+  try {
+    const masterDb = await multiTenant.getMasterDb();
+    if (masterDb) {
+      const objectIds = cleanIds
+        .filter((id) => ObjectId.isValid(id))
+        .map((id) => new ObjectId(id));
+      if (objectIds.length > 0) {
+        const docs = await masterDb
+          .collection(collectionName)
+          .find({ _id: { $in: objectIds } })
+          .project({ name: 1 })
+          .toArray();
+        const byId = new Map(
+          docs.map((doc) => [String(doc._id), { id: String(doc._id), name: doc.name }])
+        );
+        const resolved = cleanIds.map((id) => byId.get(id)).filter(Boolean);
+        if (resolved.length > 0) {
+          return resolved;
+        }
+      }
+    }
+  } catch (err) {
+    console.warn(`CampaignController: failed fetching ${collectionName} from master:`, err.message);
+  }
+
+  if (!fallbackModel || typeof fallbackModel.findOne !== "function") return [];
+  const fallbackDocs = await Promise.all(
+    cleanIds.map((catId) => fallbackModel.findOne({ id: catId }).select(["id", "name"]))
+  );
+  return fallbackDocs.filter(Boolean);
+}
+
+/**
+ * Hydrate category_detail, sub_category_detail, and sub_child_category_detail from Master DB
+ * when tenant $lookup returns empty arrays for non-empty category ID arrays.
+ */
+async function hydrateCampaignCategoryDetails(records) {
+  if (!Array.isArray(records) || records.length === 0) return records;
+
+  const needCatIds = [];
+  const needSubCatIds = [];
+  const needSubChildIds = [];
+
+  for (const row of records) {
+    if (!row) continue;
+    if ((!row.category_detail || row.category_detail.length === 0) && Array.isArray(row.category) && row.category.length > 0) {
+      row.category.forEach((c) => needCatIds.push(extractCategoryId(c)));
+    }
+    if ((!row.sub_category_detail || row.sub_category_detail.length === 0) && Array.isArray(row.sub_category) && row.sub_category.length > 0) {
+      row.sub_category.forEach((c) => needSubCatIds.push(extractCategoryId(c)));
+    }
+    if ((!row.sub_child_category_detail || row.sub_child_category_detail.length === 0) && Array.isArray(row.sub_child_category) && row.sub_child_category.length > 0) {
+      row.sub_child_category.forEach((c) => needSubChildIds.push(extractCategoryId(c)));
+    }
+  }
+
+  if (needCatIds.length === 0 && needSubCatIds.length === 0 && needSubChildIds.length === 0) {
+    return records;
+  }
+
+  const [catList, subCatList, subChildList] = await Promise.all([
+    resolveCategoryEntriesFromMaster(
+      Array.from(new Set(needCatIds.filter(Boolean))),
+      "commoncategories",
+      typeof CommonCategories !== "undefined" ? CommonCategories : null
+    ),
+    resolveCategoryEntriesFromMaster(
+      Array.from(new Set(needSubCatIds.filter(Boolean))),
+      "commoncategories",
+      typeof CommonCategories !== "undefined" ? CommonCategories : null
+    ),
+    resolveCategoryEntriesFromMaster(
+      Array.from(new Set(needSubChildIds.filter(Boolean))),
+      "subchildcategory",
+      typeof SubChildCategory !== "undefined" ? SubChildCategory : null
+    ),
+  ]);
+
+  const toLookupMap = (list) =>
+    new Map(list.map((d) => [String(d.id), { _id: d.id, id: d.id, name: d.name }]));
+  const catMap = toLookupMap(catList);
+  const subCatMap = toLookupMap(subCatList);
+  const subChildMap = toLookupMap(subChildList);
+
+  for (const row of records) {
+    if (!row) continue;
+    if ((!row.category_detail || row.category_detail.length === 0) && Array.isArray(row.category) && row.category.length > 0) {
+      row.category_detail = row.category.map((c) => catMap.get(extractCategoryId(c))).filter(Boolean);
+    }
+    if ((!row.sub_category_detail || row.sub_category_detail.length === 0) && Array.isArray(row.sub_category) && row.sub_category.length > 0) {
+      row.sub_category_detail = row.sub_category.map((c) => subCatMap.get(extractCategoryId(c))).filter(Boolean);
+    }
+    if ((!row.sub_child_category_detail || row.sub_child_category_detail.length === 0) && Array.isArray(row.sub_child_category) && row.sub_child_category.length > 0) {
+      row.sub_child_category_detail = row.sub_child_category.map((c) => subChildMap.get(extractCategoryId(c))).filter(Boolean);
+    }
+  }
+
+  return records;
+}
 
 generateName = function () {
   // action are perform to generate random name for every file
@@ -811,9 +930,12 @@ exports.getAllCampaignRequestsForAffiliate = async (req, res) => {
       .aggregate(paginatedPipeline, { allowDiskUse: true })
       .toArray();
 
+    const responseItems = req.query.page || req.query.count ? result : totalResult;
+    await hydrateCampaignCategoryDetails(responseItems);
+
     const resData = {
       total_count: totalResult.length || 0,
-      data: req.query.page || req.query.count ? result : totalResult,
+      data: responseItems,
     };
 
     return response.success(resData, constants.CAMPAIGN.FETCHED_ALL, req, res);
@@ -1188,13 +1310,15 @@ exports.getAllCampaignsForBrand = async (req, res) => {
       $limit: Number(count),
     });
     let result = await db.collection("campaign").aggregate(pipeline).toArray();
+    const responseItems = (!req.param("page") && !req.param("count"))
+      ? (totalresult ? totalresult : [])
+      : (result ? result : []);
+    await hydrateCampaignCategoryDetails(responseItems);
+
     let resData = {
       total_count: totalresult ? totalresult.length : 0,
-      data: result ? result : [],
+      data: responseItems,
     };
-    if (!req.param("page") && !req.param("count")) {
-      resData.data = totalresult ? totalresult : [];
-    }
     return response.success(resData, constants.CAMPAIGN.FETCHED_ALL, req, res);
   } catch (err) {
     return response.failed(null, `${err}`, req, res);
@@ -1510,52 +1634,49 @@ exports.getCampaignById = async (req, res) => {
       throw constants.CAMPAIGN.INVALID_ID;
     }
 
-    if (get_campaign.category && get_campaign.category.length > 0) {
-      let category = [];
-      for await (let cat of get_campaign.category) {
-        // let data = await CommonCategories.findOne({ id: cat }).select(["id", "name"])
-        let data = await CommonCategories.findOne({ id: cat.id || cat }).select(
-          ["id", "name"],
-        );
+    const [resolvedCategories, resolvedSubCategories, resolvedSubChildCategories] = await Promise.all([
+      resolveCategoryEntriesFromMaster(
+        get_campaign.category,
+        "commoncategories",
+        typeof CommonCategories !== "undefined" ? CommonCategories : null
+      ),
+      resolveCategoryEntriesFromMaster(
+        get_campaign.sub_category,
+        "commoncategories",
+        typeof CommonCategories !== "undefined" ? CommonCategories : null
+      ),
+      resolveCategoryEntriesFromMaster(
+        get_campaign.sub_child_category,
+        "subchildcategory",
+        typeof SubChildCategory !== "undefined" ? SubChildCategory : null
+      ),
+    ]);
 
-        category.push(data);
-      }
-      get_campaign.category = category;
-      // if (!get_campaign.category || get_campaign.category.length === 0) {
-      //     return new error
-      // }
+    if (Array.isArray(get_campaign.category) && get_campaign.category.length > 0) {
+      get_campaign.category = resolvedCategories;
     }
 
-    if (get_campaign.sub_category && get_campaign.sub_category.length > 0) {
-      let sub_category = [];
-      for await (let cat of get_campaign.sub_category) {
-        let data = await CommonCategories.findOne({ id: cat.id || cat }).select(
-          ["id", "name"],
-        );
-        sub_category.push(data);
-      }
-      get_campaign.sub_category = sub_category;
+    if (Array.isArray(get_campaign.sub_category) && get_campaign.sub_category.length > 0) {
+      get_campaign.sub_category = resolvedSubCategories;
     }
 
-    if (
-      get_campaign.sub_child_category &&
-      get_campaign.sub_child_category.length > 0
-    ) {
-      let sub_child_category = [];
-      for await (let cat of get_campaign.sub_child_category) {
-        let data = await SubChildCategory.findOne({ id: cat.id || cat }).select(
-          ["id", "name"],
-        );
-        sub_child_category.push(data);
-      }
-      get_campaign.sub_child_category = sub_child_category;
+    if (Array.isArray(get_campaign.sub_child_category) && get_campaign.sub_child_category.length > 0) {
+      get_campaign.sub_child_category = resolvedSubChildCategories;
     }
+
+    const brandId =
+      get_campaign.brand_id &&
+      (get_campaign.brand_id.id || get_campaign.brand_id);
+    const associationWhere = {
+      campaign_id: get_campaign.id,
+      isDeleted: false,
+    };
+    if (brandId) {
+      associationWhere.brand_id = brandId;
+    }
+
     let listOfAffiliates = await BrandAffiliateAssociation.find({
-      where: {
-        campaign_id: get_campaign.id,
-        brand_id: get_campaign.brand_id.id,
-        isDeleted: false,
-      },
+      where: associationWhere,
       select: ["affiliate_id", "status", "reason", "campaign_link", "isActive"],
     }).populate("affiliate_id");
     get_campaign.affiliate_id = listOfAffiliates;

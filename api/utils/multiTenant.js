@@ -15,7 +15,9 @@ const als = new AsyncLocalStorage();
 const connectionCache = new Map();
 let masterClient = null;
 let masterDbInstance = null;
+let masterClientPromise = null;
 let tenantClusterClient = null;
+let tenantClusterPromise = null;
 
 let localConfigCache = null;
 function getLocalConfig() {
@@ -75,20 +77,25 @@ function getTenantClusterUri() {
  * Initialize Master Mongo client (connecting to db_upfilly)
  */
 async function getMasterClient() {
-  if (masterClient) return masterClient;
-
-  const uri = getMasterConnectionUri();
-  masterClient = new MongoClient(uri, {
-    maxPoolSize: 100,
-    minPoolSize: 5,
-    connectTimeoutMS: 10000,
-    socketTimeoutMS: 45000,
-  });
-
-  await masterClient.connect();
-  const masterDbName = getMasterDbName();
-  masterDbInstance = masterClient.db(masterDbName);
-  return masterClient;
+  if (masterClient && masterDbInstance) return masterClient;
+  if (!masterClientPromise) {
+    const uri = getMasterConnectionUri();
+    const client = new MongoClient(uri, {
+      maxPoolSize: 100,
+      minPoolSize: 5,
+      connectTimeoutMS: 10000,
+      socketTimeoutMS: 45000,
+    });
+    masterClientPromise = client.connect().then(() => {
+      masterClient = client;
+      masterDbInstance = client.db(getMasterDbName());
+      return masterClient;
+    }).catch((err) => {
+      masterClientPromise = null;
+      throw err;
+    });
+  }
+  return masterClientPromise;
 }
 
 /**
@@ -96,17 +103,23 @@ async function getMasterClient() {
  */
 async function getTenantClusterClient() {
   if (tenantClusterClient) return tenantClusterClient;
-
-  const uri = getTenantClusterUri();
-  tenantClusterClient = new MongoClient(uri, {
-    maxPoolSize: 100,
-    minPoolSize: 5,
-    connectTimeoutMS: 10000,
-    socketTimeoutMS: 45000,
-  });
-
-  await tenantClusterClient.connect();
-  return tenantClusterClient;
+  if (!tenantClusterPromise) {
+    const uri = getTenantClusterUri();
+    const client = new MongoClient(uri, {
+      maxPoolSize: 100,
+      minPoolSize: 5,
+      connectTimeoutMS: 10000,
+      socketTimeoutMS: 45000,
+    });
+    tenantClusterPromise = client.connect().then(() => {
+      tenantClusterClient = client;
+      return tenantClusterClient;
+    }).catch((err) => {
+      tenantClusterPromise = null;
+      throw err;
+    });
+  }
+  return tenantClusterPromise;
 }
 
 /**
@@ -244,10 +257,12 @@ async function closeAllConnections() {
     await masterClient.close();
     masterClient = null;
     masterDbInstance = null;
+    masterClientPromise = null;
   }
   if (tenantClusterClient) {
     await tenantClusterClient.close();
     tenantClusterClient = null;
+    tenantClusterPromise = null;
   }
   connectionCache.clear();
 }
