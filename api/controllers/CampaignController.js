@@ -181,7 +181,9 @@ exports.addCampaign = async (req, res) => {
           );
         }
       }
-      return response.success(null, constants.CAMPAIGN.ADDED, req, res);
+      // Return the persisted record (including its id) so the client can load
+      // the same campaign through GET /campaign?id=<id>.
+      return response.success(add_campaign, constants.CAMPAIGN.ADDED, req, res);
     }
     throw constants.COMMON.SERVER_ERROR;
   } catch (error) {
