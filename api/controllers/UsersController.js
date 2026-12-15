@@ -2342,6 +2342,7 @@ module.exports = {
           address: "$address",
           industry: "$industry",
           sub_domain: "$sub_domain",
+          request_status:"$request_status",
           tracking_hostname: "$tracking_hostname",
           white_label_address: "$white_label_address",
           white_label_progress: "$white_label_progress",
