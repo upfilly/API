@@ -1504,6 +1504,10 @@ exports.getCampaignById = async (req, res) => {
       id: id,
       isDeleted: false,
     }).populate("brand_id");
+    if (!get_campaign) {
+      throw constants.CAMPAIGN.INVALID_ID;
+    }
+
     if (get_campaign.category && get_campaign.category.length > 0) {
       let category = [];
       for await (let cat of get_campaign.category) {
@@ -1544,17 +1548,13 @@ exports.getCampaignById = async (req, res) => {
       }
       get_campaign.sub_child_category = sub_child_category;
     }
-    if (!get_campaign) {
-      throw constants.CAMPAIGN.INVALID_ID;
-    }
     let listOfAffiliates = await BrandAffiliateAssociation.find({
       where: {
         campaign_id: get_campaign.id,
         brand_id: get_campaign.brand_id.id,
         isDeleted: false,
-        isActive: true,
       },
-      select: ["affiliate_id", "status", "reason", "campaign_link"],
+      select: ["affiliate_id", "status", "reason", "campaign_link", "isActive"],
     }).populate("affiliate_id");
     get_campaign.affiliate_id = listOfAffiliates;
     return response.success(get_campaign, constants.CAMPAIGN.FETCHED, req, res);

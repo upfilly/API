@@ -32,6 +32,7 @@ exports.addCampaign = async (req, res, next) => {
         isDefault: Joi.boolean().optional(),
         access_type: Joi.string().required().valid('public', 'private'),
         commission_type : Joi.string().optional(),
+        commission_event_type: Joi.string().optional().valid("lead", "purchase", "visitor"),
         commission : Joi.number().optional().min(0),
         category : Joi.array().optional(),
         sub_category : Joi.array().optional(),
