@@ -198,20 +198,23 @@ exports.changeStatus = async (options) => {
   let get_affiliate = await Users.findOne({ id: options.affiliate_id });
   let get_brand = await Users.findOne({ id: options.brand_id });
   console.log("options.campaign_id ",options.campaign_id )
-  let campaign = await Campaign.findOne({ id: options.campaign_id }); 
+  let campaign = options.campaign_id ? await Campaign.findOne({ id: options.campaign_id }) : null;
 
-
+  if (!get_brand || !get_brand.email) {
+    return;
+  }
   var email = get_brand.email;
+  var affiliateName = (get_affiliate && get_affiliate.fullName) ? get_affiliate.fullName : 'Affiliate';
 
   var campaignName = campaign ? campaign?.name : 'the campaign';
 
   let matter;
   if (status == 'rejected') {
-    matter = `Regret to inform you that the request you have sent to <b>${get_affiliate.fullName}</b> for the campaign <b>${campaignName}</b> is rejected.
+    matter = `Regret to inform you that the request you have sent to <b>${affiliateName}</b> for the campaign <b>${campaignName}</b> is rejected.
       <br><br>
       <b> Reason : </b>${reason} <br><br>Better luck for the next time. Thanks for the business.`;
   } else {
-    matter = `Congratulations,<br> The request you have sent to <b>${get_affiliate.fullName}</b> for the campaign <b>${campaignName}</b> has been accepted. We wish good luck for the future venture. Thanks for your business.`;
+    matter = `Congratulations,<br> The request you have sent to <b>${affiliateName}</b> for the campaign <b>${campaignName}</b> has been accepted. We wish good luck for the future venture. Thanks for your business.`;
   }
 
   let message = `

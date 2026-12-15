@@ -40,7 +40,7 @@ exports.addCampaign = async (req, res) => {
     let user_id = req.identity.id;
 
     let loggedInUser = await Users.findOne({ id: user_id, isDeleted: false });
-    if (loggedInUser.addedBy) {
+    if (loggedInUser && loggedInUser.addedBy) {
       let get_account_manager_detail = await Users.findOne({
         id: loggedInUser.addedBy,
         isDeleted: false,
@@ -194,7 +194,7 @@ exports.editCampaign = async (req, res) => {
     let user_id = req.identity.id;
 
     let loggedInUser = await Users.findOne({ id: user_id, isDeleted: false });
-    if (loggedInUser.addedBy) {
+    if (loggedInUser && loggedInUser.addedBy) {
       let get_account_manager_detail = await Users.findOne({
         id: loggedInUser.addedBy,
         isDeleted: false,
@@ -835,7 +835,7 @@ exports.getAllCampaignsForBrand = async (req, res) => {
       affiliate_ids,
     } = req.query;
     let loggedInUser = await Users.findOne({ id: user_id, isDeleted: false });
-    if (loggedInUser.addedBy) {
+    if (loggedInUser && loggedInUser.addedBy) {
       let get_account_manager_detail = await Users.findOne({
         id: loggedInUser.addedBy,
         isDeleted: false,
@@ -1470,7 +1470,7 @@ exports.getCampaignById = async (req, res) => {
     let user_id = req.identity.id;
 
     let loggedInUser = await Users.findOne({ id: user_id, isDeleted: false });
-    if (loggedInUser.addedBy) {
+    if (loggedInUser && loggedInUser.addedBy) {
       let get_account_manager_detail = await Users.findOne({
         id: loggedInUser.addedBy,
         isDeleted: false,
@@ -1571,7 +1571,7 @@ exports.changeCampaignStatus = async (req, res) => {
     let user_id = req.identity.id;
 
     let loggedInUser = await Users.findOne({ id: user_id, isDeleted: false });
-    if (loggedInUser.addedBy) {
+    if (loggedInUser && loggedInUser.addedBy) {
       let get_account_manager_detail = await Users.findOne({
         id: loggedInUser.addedBy,
         isDeleted: false,
@@ -1609,11 +1609,17 @@ exports.changeCampaignStatus = async (req, res) => {
     let get_campaign = await BrandAffiliateAssociation.findOne({
       id: id,
       isDeleted: false,
-      status: { in: ["pending", "requested"] },
     }).populate("campaign_id");
     // console.log("get_campaign",get_campaign)
 
     if (!get_campaign) {
+      throw constants.CAMPAIGN.INVALID_ID;
+    }
+
+    if (!["pending", "requested"].includes(get_campaign.status)) {
+      if (get_campaign.status === req.body.status) {
+        return response.success(null, constants.CAMPAIGN.STATUS_UPDATE, req, res);
+      }
       throw constants.CAMPAIGN.INVALID_ID;
     }
 
@@ -1637,6 +1643,7 @@ exports.changeCampaignStatus = async (req, res) => {
         await BrandAffiliateAssociation.updateOne({ id: id }).set({
           status: req.body.status,
           isActive: true,
+          accepted_at: req.body.accepted_at,
         });
       } else if (req.body.status === "rejected") {
         await BrandAffiliateAssociation.updateOne({ id: get_campaign.id }).set({
@@ -1657,7 +1664,7 @@ exports.changeCampaignStatus = async (req, res) => {
         affiliate_id: req.body.affiliate_id,
         brand_id: get_campaign.brand_id,
         status: req.body.status,
-        campaign_id: get_campaign.campaign_id.id,
+        campaign_id: get_campaign.campaign_id ? get_campaign.campaign_id.id : null,
         reason: req.body.reason ? req.body.reason : "",
       };
       let emailSentCheck = await EmailSentSetting.findOne({
@@ -1665,7 +1672,7 @@ exports.changeCampaignStatus = async (req, res) => {
         isDeleted: false,
       });
 
-      if (emailSentCheck.emailSent == true) {
+      if (emailSentCheck && emailSentCheck.emailSent == true) {
         await Emails.CampaignEmails.changeStatus(email_payload);
       } else {
         console.log("emailSent setting is false in campaign");
@@ -1674,7 +1681,7 @@ exports.changeCampaignStatus = async (req, res) => {
       let notification_payload = {};
       notification_payload.type = "campaign";
       notification_payload.addedBy = req.identity.id;
-      notification_payload.title = `Campaign ${Services.Utils.title_case(get_campaign.status)} | ${Services.Utils.title_case(get_campaign.campaign_id?.name)} | ${req.identity.fullName}`;
+      notification_payload.title = `Campaign ${Services.Utils.title_case(req.body.status)} | ${Services.Utils.title_case((get_campaign.campaign_id && get_campaign.campaign_id.name) || "")} | ${(req.identity && req.identity.fullName) || (loggedInUser && loggedInUser.fullName) || ""}`;
       notification_payload.message = `Your campaign request is ${Services.Utils.title_case(req.body.status)}`;
       notification_payload.send_to = get_campaign.brand_id;
       notification_payload.campaign_id = get_campaign.id;
@@ -1708,7 +1715,7 @@ exports.deleteCampaign = async (req, res) => {
     let user_id = req.identity.id;
 
     let loggedInUser = await Users.findOne({ id: user_id, isDeleted: false });
-    if (loggedInUser.addedBy) {
+    if (loggedInUser && loggedInUser.addedBy) {
       let get_account_manager_detail = await Users.findOne({
         id: loggedInUser.addedBy,
         isDeleted: false,
