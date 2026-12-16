@@ -611,6 +611,10 @@ module.exports.routes = {
 
   "GET /firstpromoterdata/listing":
     "FirstpromoterController.firstPromoterDataListing",
+  "GET /firstpromoterdata/detail":
+    "FirstpromoterController.firstPromoterDataDetail",
+  "GET /firstpromoterdata":
+    "FirstpromoterController.firstPromoterDataDetail",
   "DELETE /firstpromoter/delete": "FirstpromoterController.removeFirstPromoter",
   "PUT /firstpromoter/update": "FirstpromoterController.updateFirstPromoter",
   "POST /firstpromoterdata/export":

@@ -596,6 +596,141 @@ exports.importFirstPromoter = async (req, res) => {
     });
   }
 };
+function buildFirstPromoterDataBasePipeline(extraProjection = {}) {
+  return [
+    {
+      $lookup: {
+        from: 'users',
+        localField: 'addedBy',
+        foreignField: '_id',
+        as: "addedBy_details"
+      }
+    },
+    {
+      $unwind: {
+        path: '$addedBy_details',
+        preserveNullAndEmptyArrays: true
+      }
+    },
+    // Convert sub_id and firstPromoterId strings to ObjectId and lookup
+    {
+      $addFields: {
+        sub_id_objectId: {
+          $convert: {
+            input: "$sub_id",
+            to: "objectId",
+            onError: null,
+            onNull: null
+          }
+        },
+        firstPromoterId_objectId: {
+          $convert: {
+            input: "$firstPromoterId",
+            to: "objectId",
+            onError: null,
+            onNull: null
+          }
+        }
+      }
+    },
+    {
+      $lookup: {
+        from: 'users',
+        localField: 'sub_id_objectId',
+        foreignField: '_id',
+        as: "sub_id_details"
+      }
+    },
+    {
+      $unwind: {
+        path: '$sub_id_details',
+        preserveNullAndEmptyArrays: true
+      }
+    },
+    {
+      $lookup: {
+        from: 'firstpromoter',
+        localField: 'firstPromoterId_objectId',
+        foreignField: '_id',
+        as: "firstPromoter_details"
+      }
+    },
+    {
+      $unwind: {
+        path: '$firstPromoter_details',
+        preserveNullAndEmptyArrays: true
+      }
+    },
+    {
+      $project: {
+        lead_email: "$lead_email",
+        lead_id: "$lead_id",
+        sub_id: "$sub_id", // Keep original string sub_id
+        earnings: "$earnings",
+        original_status: "$status",
+        current_status: "$status",
+        created_at: "$created_at",
+        firstPromoterId: "$firstPromoterId",
+        firstPromoter_name: "$firstPromoter_details.name",
+        campaignName: "$firstPromoter_details.campaignName",
+        addedBy: "$addedBy",
+        addedBy_name: "$addedBy_details.name",
+        // Add populated sub_id user data
+        sub_id_user: {
+          $cond: {
+            if: { $ne: ["$sub_id_details", null] },
+            then: {
+              fullName: "$sub_id_details.fullName",
+              email: "$sub_id_details.email",
+              id:"$sub_id_details._id"
+            },
+            else: null
+          }
+        },
+        updatedBy: "$updatedBy",
+        isDeleted: "$isDeleted",
+        updatedAt: "$updatedAt",
+        createdAt: "$createdAt",
+        ...extraProjection
+      }
+    }
+  ];
+}
+
+/**
+ * Fetch a single FirstPromoter data record by ID.
+ */
+exports.firstPromoterDataDetail = async (req, res) => {
+  try {
+    const id = req.param('id');
+    if (!id) {
+      throw constants.FIRST_PROMOTER.ID_REQUIRED;
+    }
+    if (!ObjectId.isValid(id)) {
+      throw constants.FIRST_PROMOTER.INVALID_ID;
+    }
+
+    const pipeline = [
+      { $match: { _id: new ObjectId(id) } },
+      ...buildFirstPromoterDataBasePipeline({
+        id: "$_id",
+        firstPromoter_email: "$firstPromoter_details.email",
+        firstPromoter_url: "$firstPromoter_details.url",
+        brand_id: "$firstPromoter_details.brand_id",
+        campaign_id: "$firstPromoter_details.campaign_id",
+      })
+    ];
+
+    const result = await db.collection('firstpromoterdata').aggregate(pipeline).toArray();
+    if (result && result.length > 0) {
+      return response.success(result[0], constants.FIRST_PROMOTER.FETCHED, req, res);
+    }
+    throw constants.FIRST_PROMOTER.INVALID_ID;
+  } catch (error) {
+    return response.failed(null, `${error}`, req, res);
+  }
+};
+
 exports.firstPromoterDataListing = async (req, res) => {
   try {
     let query = {};
@@ -650,106 +785,8 @@ exports.firstPromoterDataListing = async (req, res) => {
     }
 
     // Pipeline Stages
-    let pipeline = [
-      {
-        $lookup: {
-          from: 'users',
-          localField: 'addedBy',
-          foreignField: '_id',
-          as: "addedBy_details"
-        }
-      },
-      {
-        $unwind: {
-          path: '$addedBy_details',
-          preserveNullAndEmptyArrays: true
-        }
-      },
-      // Convert sub_id string to ObjectId and lookup
-      {
-        $addFields: {
-          sub_id_objectId: {
-            $convert: {
-              input: "$sub_id",
-              to: "objectId",
-              onError: null,
-              onNull: null
-            }
-          },
-          firstPromoterId_objectId: {
-            $convert: {
-              input: "$firstPromoterId",
-              to: "objectId",
-              onError: null,
-              onNull: null
-            }
-          }
-        }
-      },
-      {
-        $lookup: {
-          from: 'users',
-          localField: 'sub_id_objectId',
-          foreignField: '_id',
-          as: "sub_id_details"
-        }
-      },
-      {
-        $unwind: {
-          path: '$sub_id_details',
-          preserveNullAndEmptyArrays: true
-        }
-      },
-      {
-        $lookup: {
-          from: 'firstpromoter',
-          localField: 'firstPromoterId_objectId',
-          foreignField: '_id',
-          as: "firstPromoter_details"
-        }
-      },
-      {
-        $unwind: {
-          path: '$firstPromoter_details',
-          preserveNullAndEmptyArrays: true
-        }
-      },
-    ];
+    let pipeline = buildFirstPromoterDataBasePipeline();
 
-    let projection = {
-      $project: {
-        lead_email: "$lead_email",
-        lead_id: "$lead_id",
-        sub_id: "$sub_id", // Keep original string sub_id
-        earnings: "$earnings",
-        original_status: "$status",
-        current_status: "$status",
-        created_at: "$created_at",
-        firstPromoterId: "$firstPromoterId",
-        firstPromoter_name: "$firstPromoter_details.name",
-        campaignName: "$firstPromoter_details.campaignName",
-        addedBy: "$addedBy",
-        addedBy_name: "$addedBy_details.name",
-        // Add populated sub_id user data
-        sub_id_user: {
-          $cond: {
-            if: { $ne: ["$sub_id_details", null] },
-            then: {
-              fullName: "$sub_id_details.fullName",
-              email: "$sub_id_details.email",
-              id:"$sub_id_details._id"
-            },
-            else: null
-          }
-        },
-        updatedBy: "$updatedBy",
-        isDeleted: "$isDeleted",
-        updatedAt: "$updatedAt",
-        createdAt: "$createdAt"
-      }
-    };
-
-    pipeline.push(projection);
     pipeline.push({
       $match: query
     });
