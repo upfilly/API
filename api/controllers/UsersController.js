@@ -4795,11 +4795,11 @@ module.exports = {
         throw constants.user.INVALID_ID;
       }
 
+      ensureAccountNotRejected(get_user, req.tenant);
+
       if (get_user && get_user.status == "deactive") {
         throw constants.user.USERNAME_INACTIVE;
       }
-
-      ensureAccountNotRejected(get_user, req.tenant);
 
       if (get_user.role === "users") {
         let superUser = await Users.findOne({
@@ -6815,8 +6815,11 @@ module.exports = {
         updateFields.reason = reason ? String(reason).trim() : "";
       }
       if (normalizedStatus === "rejected") {
+        updateFields.status = "deactive";
         updateFields.token_invalidated_at = new Date();
         updateFields.device_token = "";
+      } else if (normalizedStatus === "accepted") {
+        updateFields.status = "active";
       }
 
       const updateStatus = await Users.updateOne({ id: id }, updateFields);
