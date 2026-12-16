@@ -270,6 +270,7 @@ exports.addUser = async (req, res, next) => {
             is_admin_access: Joi.boolean().optional(),
         }),
         isTrusted: Joi.boolean().optional(),
+        isFeatured: Joi.boolean().optional(),
         countryCode: Joi.string().optional().allow(""),
         dialCode: Joi.string().optional().allow(""),
         address: Joi.string().optional().allow(""),
@@ -465,6 +466,7 @@ exports.editProfile = async (req, res, next) => {
             is_admin_access: Joi.boolean().optional(),
         }),
         isTrusted: Joi.boolean().optional(),
+        isFeatured: Joi.boolean().optional(),
 
         category_id: Joi.array().allow(null),
         sub_category_id: Joi.array().allow(null),
