@@ -1984,8 +1984,8 @@ module.exports = {
       // if (role != "users") {
       //   query.addedBy = { $eq: null };
       // }
-      console.log("query", query);
-      console.log("req.query", req.query);
+      // console.log("query", query);
+      // console.log("req.query", req.query);
 
       console.log(req.identity.id);
       let pipeline = [
