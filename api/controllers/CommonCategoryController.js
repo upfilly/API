@@ -351,7 +351,19 @@ exports.getAllSubsCommonCategory = async (req, res) => {
 
         query.type = "sub";
         if (parent_id) {
-            query.parent_id = new ObjectId(parent_id);
+            const rawIds = Array.isArray(parent_id)
+                ? parent_id
+                : String(parent_id).split(',').map((id) => id.trim()).filter(Boolean);
+            const parentObjectIds = rawIds
+                .filter((id) => ObjectId.isValid(id))
+                .map((id) => new ObjectId(id));
+            if (parentObjectIds.length === 1) {
+                query.parent_id = parentObjectIds[0];
+            } else if (parentObjectIds.length > 1) {
+                query.parent_id = { $in: parentObjectIds };
+            } else if (rawIds.length > 0) {
+                throw constants.COMMON_CATEGORIES.INVALID_ID;
+            }
         }
 
         if (cat_type) {

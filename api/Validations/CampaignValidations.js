@@ -7,7 +7,7 @@ exports.addCampaign = async (req, res, next) => {
         name: Joi.string().required(),
         brand_id:Joi.string().required(),
         parent_role:Joi.string().optional(),
-        affiliate_id: Joi.array().optional(),
+        affiliate_id: Joi.array().optional().allow(null),
         event_type: Joi.array().optional().items(Joi.string().optional()),
         description: Joi.string().optional().allow(""),
         amount: Joi.number().optional().min(0),
@@ -63,7 +63,7 @@ exports.editCampaign = async (req, res, next) => {
 
     const schema = Joi.object({
         id: Joi.string().required(),
-        affiliate_id: Joi.array().optional(),
+        affiliate_id: Joi.array().optional().allow(null),
         event_type: Joi.array().optional().items(Joi.string().optional()),
         name: Joi.string().required(),
         description: Joi.string().optional().allow(""),
