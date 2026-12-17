@@ -2585,8 +2585,9 @@ exports.find_2_admin = async function (req, res) {
     if (format)            query.format            = format;
 
     // Get plan data for commission override
-    const planData = await SubscriptionPlans.findOne({ id: req.identity.plan_id });
-    const commission_override = planData?.commission_override || 0;
+    const planId = req.identity && req.identity.plan_id;
+    const planData = planId ? await SubscriptionPlans.findOne({ id: planId }) : null;
+    const commission_override = (planData && planData.commission_override) || 0;
 
     // ─────────────────────────────────────────────────────────────────────────
     // BASE PIPELINE
@@ -3085,56 +3086,60 @@ exports.find_2_admin = async function (req, res) {
     // ─────────────────────────────────────────────────────────────────────────
     // CONNECTED ACCOUNTS — check for all affiliates in one query
     // ─────────────────────────────────────────────────────────────────────────
-    const affiliateIds = affiliateSummary.map(a => a.affiliate_id.toString());
+    const toIdString = (val) => {
+      if (val === null || val === undefined) return null;
+      if (typeof val === 'object' && !val._bsontype) {
+        if (val.id !== undefined && val.id !== null) return String(val.id);
+        if (val._id !== undefined && val._id !== null) return String(val._id);
+      }
+      return String(val);
+    };
 
-    const connectedAccounts = await Account.find({
-      addedBy: affiliateIds,
-      isActive: true,
-      isDeleted: false,
-    });
+    const buildConnectedAccountMap = async (rows) => {
+      const ids = Array.from(new Set(rows.map(r => toIdString(r.affiliate_id)).filter(Boolean)));
+      if (ids.length === 0) return {};
 
-    const affiliateConnectedAccountMap = {};
-    connectedAccounts.forEach(account => {
-      const addedById = account.addedBy;
-      const affiliateId = (addedById && typeof addedById === 'object' && addedById.id)
-        ? addedById.id.toString()
-        : addedById.toString();
-      affiliateConnectedAccountMap[affiliateId] = true;
-    });
+      const accounts = await Account.find({
+        addedBy: ids,
+        isActive: true,
+        isDeleted: false,
+      });
+
+      const map = {};
+      accounts.forEach(account => {
+        const affiliateId = toIdString(account.addedBy);
+        if (affiliateId) {
+          map[affiliateId] = true;
+        }
+      });
+      return map;
+    };
+
+    const affiliateConnectedAccountMap = await buildConnectedAccountMap(affiliateSummary);
 
     // Merge affiliate summary with brand details + connected account flag
     const combinedAffiliateSummary = affiliateSummary.map(affiliate => {
+      const affId = toIdString(affiliate.affiliate_id);
       const brandDetails = brandPerAffiliateSummary.find(
-        b => b.affiliate_id.toString() === affiliate.affiliate_id.toString()
+        b => toIdString(b.affiliate_id) === affId
       );
       return {
         ...affiliate,
-        has_connected_account: !!affiliateConnectedAccountMap[affiliate.affiliate_id.toString()],
+        has_connected_account: !!(affId && affiliateConnectedAccountMap[affId]),
         brand_details: brandDetails ? brandDetails.brand_details : []
       };
     });
 
     // Add connected account flag to each transaction row
-    const resultAffiliateIds = result.map(t => t.affiliate_id.toString());
-    const resultConnectedAccounts = await Account.find({
-      addedBy: resultAffiliateIds,
-      isActive: true,
-      isDeleted: false,
-    });
+    const resultAffiliateConnectedMap = await buildConnectedAccountMap(result);
 
-    const resultAffiliateConnectedMap = {};
-    resultConnectedAccounts.forEach(account => {
-      const addedById = account.addedBy;
-      const affiliateId = (addedById && typeof addedById === 'object' && addedById.id)
-        ? addedById.id.toString()
-        : addedById.toString();
-      resultAffiliateConnectedMap[affiliateId] = true;
+    let finalResult = result.map(transaction => {
+      const affId = toIdString(transaction.affiliate_id);
+      return {
+        ...transaction,
+        has_connected_account: !!(affId && resultAffiliateConnectedMap[affId])
+      };
     });
-
-    let finalResult = result.map(transaction => ({
-      ...transaction,
-      has_connected_account: !!resultAffiliateConnectedMap[transaction.affiliate_id.toString()]
-    }));
 
     // ─────────────────────────────────────────────────────────────────────────
     // EXPORT TO XLS
@@ -3209,26 +3214,15 @@ exports.find_2_admin = async function (req, res) {
         .toArray();
 
       if (fullData.length > 0) {
-        const fullAffiliateIds = fullData.map(t => t.affiliate_id.toString());
-        const fullConnectedAccounts = await Account.find({
-          addedBy: fullAffiliateIds,
-          isActive: true,
-          isDeleted: false,
-        });
+        const fullAffiliateConnectedMap = await buildConnectedAccountMap(fullData);
 
-        const fullAffiliateConnectedMap = {};
-        fullConnectedAccounts.forEach(account => {
-          const addedById = account.addedBy;
-          const affiliateId = (addedById && typeof addedById === 'object' && addedById.id)
-            ? addedById.id.toString()
-            : addedById.toString();
-          fullAffiliateConnectedMap[affiliateId] = true;
+        finalResult = fullData.map(transaction => {
+          const affId = toIdString(transaction.affiliate_id);
+          return {
+            ...transaction,
+            has_connected_account: !!(affId && fullAffiliateConnectedMap[affId])
+          };
         });
-
-        finalResult = fullData.map(transaction => ({
-          ...transaction,
-          has_connected_account: !!fullAffiliateConnectedMap[transaction.affiliate_id.toString()]
-        }));
       }
     }
 
