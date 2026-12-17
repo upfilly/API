@@ -12,6 +12,104 @@ const Validations = require("../Validations/index");
 const ObjectId = require('mongodb').ObjectId;
 const Services = require('../services/index');
 const { get } = require("grunt");
+let multiTenant = null;
+try {
+    multiTenant = require('../utils/multiTenant');
+} catch (e) {
+    multiTenant = null;
+}
+
+function extractRefId(entry) {
+    if (!entry) return '';
+    if (typeof entry === 'string') return entry.trim();
+    if (typeof entry === 'object') {
+        return String(entry.id || entry._id || entry).trim();
+    }
+    return String(entry).trim();
+}
+
+function sanitizeUserDoc(userDoc) {
+    if (!userDoc || typeof userDoc !== 'object') return null;
+    const cleaned = { ...userDoc };
+    if (!cleaned.id && cleaned._id) {
+        cleaned.id = String(cleaned._id);
+    }
+    delete cleaned.password;
+    delete cleaned.encryptedPassword;
+    delete cleaned.verificationCode;
+    delete cleaned.email_verification_token;
+    delete cleaned.salt;
+    delete cleaned.token_invalidated_at;
+    delete cleaned.draft_password;
+    return cleaned;
+}
+
+async function resolveCategoryDocs(entries, collectionName, fallbackModel) {
+    if (!Array.isArray(entries) || entries.length === 0) return [];
+    const cleanIds = entries.map(extractRefId).filter(Boolean);
+    if (cleanIds.length === 0) return [];
+
+    if (multiTenant && typeof multiTenant.getMasterDb === 'function') {
+        try {
+            const masterDb = await multiTenant.getMasterDb();
+            if (masterDb) {
+                const objectIds = cleanIds
+                    .filter((cid) => ObjectId.isValid(cid))
+                    .map((cid) => new ObjectId(cid));
+                if (objectIds.length > 0) {
+                    const docs = await masterDb
+                        .collection(collectionName)
+                        .find({ _id: { $in: objectIds }, isDeleted: false })
+                        .toArray();
+                    const byId = new Map(
+                        docs.map((doc) => {
+                            const item = { ...doc, id: String(doc._id) };
+                            return [String(doc._id), item];
+                        })
+                    );
+                    const resolved = cleanIds.map((cid) => byId.get(cid)).filter(Boolean);
+                    if (resolved.length > 0) {
+                        return resolved;
+                    }
+                }
+            }
+        } catch (err) {
+            console.warn(`ProductController: failed fetching ${collectionName} from master:`, err.message);
+        }
+    }
+
+    if (!fallbackModel || typeof fallbackModel.findOne !== 'function') return [];
+    const fallbackDocs = await Promise.all(
+        cleanIds.map((cid) => fallbackModel.findOne({ id: cid, isDeleted: false }))
+    );
+    return fallbackDocs.filter(Boolean);
+}
+
+async function resolveAddedByUser(addedByRef) {
+    const cleanId = extractRefId(addedByRef);
+    if (!cleanId) return null;
+
+    let userDoc = null;
+    if (typeof Users !== 'undefined' && Users.findOne) {
+        userDoc = await Users.findOne({ id: cleanId, isDeleted: false });
+    }
+
+    if (!userDoc && multiTenant && typeof multiTenant.getMasterDb === 'function' && ObjectId.isValid(cleanId)) {
+        try {
+            const masterDb = await multiTenant.getMasterDb();
+            if (masterDb) {
+                userDoc = await masterDb.collection('users').findOne({
+                    _id: new ObjectId(cleanId),
+                    isDeleted: { $ne: true },
+                });
+            }
+        } catch (err) {
+            console.warn('ProductController: failed fetching addedBy user from master:', err.message);
+        }
+    }
+
+    return sanitizeUserDoc(userDoc);
+}
 
 module.exports = {
 
@@ -89,38 +187,35 @@ module.exports = {
 
             let get_product = await Product.findOne({ id: id, isDeleted: false });
             if (get_product) {
-                let all_categories = []
-                let all_sub_categories = []
-                let all_sub_child_categories = []
-                if (get_product.category_id && get_product.category_id.length>0) {
-                    for await (let category of get_product.category_id){
-                        let get_category = await CommonCategories.findOne({ id: category, isDeleted: false });
-                        // get_product.category_name = get_category.name
-                        all_categories.push(get_category)
-                    }
-                }
-                if (get_product.sub_category_id && get_product.sub_category_id.length>0) {
-                    // let get_sub_category = await CommonCategories.findOne({ id: get_product.sub_category_id, isDeleted: false });
-                    // get_product.sub_category_name = get_sub_category.name
-                    for await (let category of get_product.sub_category_id){
-                        let get_sub_category = await CommonCategories.findOne({ id: category, isDeleted: false });
-                        // get_product.category_name = get_category.name
-                        all_sub_categories.push(get_sub_category)
-                    }
-                }
+                const [all_categories, all_sub_categories, all_sub_child_categories, addedByUser] = await Promise.all([
+                    resolveCategoryDocs(
+                        get_product.category_id,
+                        'commoncategories',
+                        typeof CommonCategories !== 'undefined' ? CommonCategories : null
+                    ),
+                    resolveCategoryDocs(
+                        get_product.sub_category_id,
+                        'commoncategories',
+                        typeof CommonCategories !== 'undefined' ? CommonCategories : null
+                    ),
+                    resolveCategoryDocs(
+                        get_product.sub_child_category_id,
+                        'subchildcategory',
+                        typeof SubChildCategory !== 'undefined' ? SubChildCategory : null
+                    ),
+                    resolveAddedByUser(get_product.addedBy)
+                ]);
 
-                if (get_product.sub_child_category_id && get_product.sub_child_category_id.length>0) {
-                    // let get_sub_category = await SubChildCategory.findOne({ id: get_product.sub_category_id, isDeleted: false });
-                    // get_product.sub_category_name = get_sub_category.name
-                    for await (let category of get_product.sub_category_id){
-                        let get_child_category = await SubChildCategory.findOne({ id: category, isDeleted: false });
-                        // get_product.category_name = get_category.name
-                        all_sub_child_categories.push(get_child_category)
-                    }
-                }
-                if (get_product.addedBy) {
-                    let get_addedBy_detail = await Users.findOne({ id: get_product.addedBy, isDeleted: false });
-                    get_product.addedBy_name = get_addedBy_detail.fullName
+                if (addedByUser) {
+                    get_product.addedBy = addedByUser;
+                    get_product.addedBy_details = addedByUser;
+                    get_product.addedBy_name =
+                        addedByUser.fullName ||
+                        [addedByUser.firstName, addedByUser.lastName].filter(Boolean).join(' ') ||
+                        null;
+                } else {
+                    get_product.addedBy_details = null;
+                    get_product.addedBy_name = null;
                 }
                 // let makeOfferDetails = await MakeOffer.find({product_id: get_product.id.toString(), brand_id: req.identity.id, isDeleted: false});
                 // get_product.makeOfferDetails = makeOfferDetails;
