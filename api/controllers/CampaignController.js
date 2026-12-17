@@ -233,10 +233,14 @@ exports.addCampaign = async (req, res) => {
       }
     }
 
+    if (req.body.affiliate_id === null) {
+      delete req.body.affiliate_id;
+    }
+
     req.body.campaign_unique_id = generateRandom8DigitNumber();
     let affiliate_id_list;
-    if (req.body.affiliate_id && req.body.access_type === "private") {
-      affiliate_id_list = [...req.body.affiliate_id];
+    if (req.body.access_type === "private") {
+      affiliate_id_list = Array.isArray(req.body.affiliate_id) ? [...req.body.affiliate_id] : [];
     } else {
       affiliate_id_list = await Users.find({
         role: "affiliate",
@@ -372,6 +376,9 @@ exports.editCampaign = async (req, res) => {
         }).set({ isDefault: false });
     }
 
+    if (req.body.affiliate_id === null) {
+      delete req.body.affiliate_id;
+    }
     req.body.updatedBy = req.identity.id;
     let edit_campaign = await Campaign.updateOne({ id: id }).set(req.body);
     if (edit_campaign) {

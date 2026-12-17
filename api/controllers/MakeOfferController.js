@@ -33,7 +33,8 @@ generateRandom8DigitNumber = function () {
 
 exports.makeOfferToAffiliate = async (req, res) => {
     try {
-        if (req.identity.role !== "brand") {
+        const allowedOfferRoles = ["brand", "admin", "white_lable", "merchant", "network"];
+        if (!req.identity || !allowedOfferRoles.includes(req.identity.role)) {
             throw constants.COMMON.UNAUTHORIZED;
         }
 
@@ -87,17 +88,18 @@ exports.makeOfferToAffiliate = async (req, res) => {
               isDeleted: false,
             });
 
-            if (emailSentCheck.emailSent == true) {
+            if (emailSentCheck && emailSentCheck.emailSent == true) {
               await Emails.MakeOfferEmails.offerSent(email_payload);
             }else{
                 console.log("offers emailSent is false")
             }
 
             //-------------------- Send Notification ------------------//
+            const senderName = req.identity.fullName || req.identity.firstName || "Brand";
             let notification_payload = {};
             notification_payload.send_to = sent_offer.affiliate_id;
-            notification_payload.title = `Offer | ${Services.Utils.title_case(sent_offer.name)} | ${Services.Utils.title_case(req.identity.fullName)}`;
-            notification_payload.message = `You have a new opportunity request from ${Services.Utils.title_case(req.identity.fullName)}`;
+            notification_payload.title = `Offer | ${Services.Utils.title_case(sent_offer.name || "")} | ${Services.Utils.title_case(senderName)}`;
+            notification_payload.message = `You have a new opportunity request from ${Services.Utils.title_case(senderName)}`;
             notification_payload.type = "make_offer"
             notification_payload.addedBy = req.identity.id;
             notification_payload.product_id = sent_offer.id;
@@ -368,7 +370,7 @@ exports.changeOfferStatus = async (req, res) => {
               isDeleted: false,
             });
 
-            if (emailSentCheck.emailSent == true) {
+            if (emailSentCheck && emailSentCheck.emailSent == true) {
             await Emails.MakeOfferEmails.changeStatus(email_payload);
             }else{
                 console.log("emailSent setting is false")
