@@ -716,11 +716,16 @@ exports.getTransactionById = async (req, res) => {
       throw constants.TRANSACTION.ID_REQUIRED;
     }
 
+    const isValidObjectId = ObjectId.isValid(id) && String(new ObjectId(id)) === id;
+    const matchQuery = isValidObjectId
+      ? { $or: [{ _id: new ObjectId(id) }, { id: id }] }
+      : { id: id };
+
     const result = await db
       .collection("transactions")
       .aggregate([
         {
-          $match: { _id: new ObjectId(id) },
+          $match: matchQuery,
         },
         {
           $lookup: {
