@@ -1185,7 +1185,6 @@ exports.getAllCampaignsForBrand = async (req, res) => {
           let: {
             brand_id: brandObjectId,
             campaign: "$_id",
-            status: "accepted",
             isDeleted: false,
           },
           pipeline: [
@@ -1195,7 +1194,6 @@ exports.getAllCampaignsForBrand = async (req, res) => {
                   $and: [
                     { $eq: ["$brand_id", "$$brand_id"] },
                     { $eq: ["$campaign_id", "$$campaign"] },
-                    { $eq: ["$status", "$$status"] },
                     { $eq: ["$isDeleted", "$$isDeleted"] },
                   ],
                 },
