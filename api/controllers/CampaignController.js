@@ -1021,6 +1021,7 @@ exports.getAllCampaignsForBrand = async (req, res) => {
     if (brand_id) {
       query.brand_id = new ObjectId(brand_id);
     }
+    const brandObjectId = brand_id ? new ObjectId(brand_id) : new ObjectId(req.identity.id);
 
     let sortquery = {};
     if (sortBy && typeof sortBy === "string") {
@@ -1182,7 +1183,7 @@ exports.getAllCampaignsForBrand = async (req, res) => {
         $lookup: {
           from: "brandaffiliateassociation",
           let: {
-            brand_id: new ObjectId(req.identity.id),
+            brand_id: brandObjectId,
             campaign: "$_id",
             status: "accepted",
             isDeleted: false,
@@ -1209,7 +1210,7 @@ exports.getAllCampaignsForBrand = async (req, res) => {
           from: "brandaffiliateassociation",
           let: {
             campaign_id: "$_id",
-            brand_id: new ObjectId(req.identity.id),
+            brand_id: brandObjectId,
             affiliateIds: affiliateIdArray,
           },
           pipeline: [
