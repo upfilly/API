@@ -665,26 +665,23 @@ exports.firstPromoterDataListing = async (req, res) => {
           preserveNullAndEmptyArrays: true
         }
       },
-      // Convert sub_id string to ObjectId and lookup
+      // Convert sub_id and firstPromoterId strings to ObjectId and lookup
       {
         $addFields: {
           sub_id_objectId: {
-            $cond: {
-              if: { $ne: ["$sub_id", null] },
-              then: { $toObjectId: "$sub_id" },
-              else: null
+            $convert: {
+              input: "$sub_id",
+              to: "objectId",
+              onError: null,
+              onNull: null
             }
           },
           firstPromoterId_objectId: {
-            $cond: {
-              if: {
-                $and: [
-                  { $ne: ["$firstPromoterId", null] },
-                  { $ne: ["$firstPromoterId", ""] }
-                ]
-              },
-              then: { $toObjectId: "$firstPromoterId" },
-              else: null
+            $convert: {
+              input: "$firstPromoterId",
+              to: "objectId",
+              onError: null,
+              onNull: null
             }
           }
         }
