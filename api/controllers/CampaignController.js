@@ -1185,6 +1185,7 @@ exports.getAllCampaignsForBrand = async (req, res) => {
             brand_id: new ObjectId(req.identity.id),
             campaign: "$_id",
             status: "accepted",
+            isDeleted: false,
           },
           pipeline: [
             {
@@ -1194,6 +1195,7 @@ exports.getAllCampaignsForBrand = async (req, res) => {
                     { $eq: ["$brand_id", "$$brand_id"] },
                     { $eq: ["$campaign_id", "$$campaign"] },
                     { $eq: ["$status", "$$status"] },
+                    { $eq: ["$isDeleted", "$$isDeleted"] },
                   ],
                 },
               },
@@ -1219,6 +1221,7 @@ exports.getAllCampaignsForBrand = async (req, res) => {
                     { $eq: ["$campaign_id", "$$campaign_id"] },
                     { $eq: ["$status", "accepted"] },
                     { $eq: ["$isActive", true] },
+                    { $eq: ["$isDeleted", false] },
                     { $in: ["$affiliate_id", "$$affiliateIds"] }, // ← Correct filtering
                   ],
                 },
