@@ -171,6 +171,94 @@ function buildUserListSearchOr(rawSearch) {
   return orConditions;
 }
 
+const USER_LIST_SORT_FIELD_MAP = {
+  name: "fullName",
+  fullname: "fullName",
+  full_name: "fullName",
+  brandname: "brand_name",
+  brand_name: "brand_name",
+  email: "email",
+  status: "status",
+  accountstatus: "status",
+  account_status: "status",
+  istrusted: "isTrusted",
+  is_trusted: "isTrusted",
+  trusted: "isTrusted",
+  isfeatured: "isFeatured",
+  is_featured: "isFeatured",
+  featured: "isFeatured",
+  invitestatus: "invite_status",
+  invite_status: "invite_status",
+  invitationstatus: "invite_status",
+  invitation_status: "invite_status",
+  requeststatus: "request_status",
+  request_status: "request_status",
+  createdat: "createdAt",
+  created_at: "createdAt",
+  creationdate: "createdAt",
+  creation_date: "createdAt",
+  joindate: "createdAt",
+  join_date: "createdAt",
+  updatedat: "updatedAt",
+  updated_at: "updatedAt",
+  lastmodified: "updatedAt",
+  last_modified: "updatedAt",
+};
+
+/**
+ * Parses `sortBy` (and optional separate order params) into a deterministic Mongo `$sort` spec.
+ */
+function buildUserListSortQuery(sortBy, queryParams = {}) {
+  let rawField = "";
+  let rawOrder = "";
+
+  if (typeof sortBy === "string" && sortBy.trim()) {
+    const trimmed = sortBy.trim();
+    if (trimmed.startsWith("-") || trimmed.startsWith("+")) {
+      rawOrder = trimmed.startsWith("-") ? "desc" : "asc";
+      rawField = trimmed.slice(1).trim();
+    } else {
+      const parts = trimmed.split(/[\s,:|]+/).filter(Boolean);
+      rawField = parts[0] || "";
+      rawOrder = parts[1] || "";
+    }
+  } else if (Array.isArray(sortBy) && sortBy.length > 0) {
+    rawField = String(sortBy[0] || "").trim();
+    rawOrder = String(sortBy[1] || "").trim();
+  }
+
+  if (!rawOrder) {
+    rawOrder = String(
+      queryParams.sortOrder ||
+        queryParams.order ||
+        queryParams.sortDirection ||
+        queryParams.direction ||
+        ""
+    ).trim();
+  }
+
+  if (!rawField) {
+    return { updatedAt: -1, _id: -1 };
+  }
+
+  const normalizedKey = rawField.toLowerCase().replace(/\s+/g, "");
+  const field = USER_LIST_SORT_FIELD_MAP[normalizedKey] || rawField;
+  const orderLower = rawOrder.toLowerCase();
+  const sortType =
+    orderLower === "asc" || orderLower === "ascending" || orderLower === "1"
+      ? 1
+      : -1;
+
+  const sortQuery = { [field]: sortType };
+  if (field !== "updatedAt") {
+    sortQuery.updatedAt = -1;
+  }
+  if (field !== "_id" && field !== "id") {
+    sortQuery._id = -1;
+  }
+  return sortQuery;
+}
+
 function generateUserNameFromJSON(data) {
   if (!data || typeof data !== "object") return "";
 
@@ -1874,8 +1962,8 @@ module.exports = {
           isDeleted: "$isDeleted",
           addedBy: "$addedBy",
           location: "$location",
-          isFeatured: "$isFeatured",
-          isTrusted: "$isTrusted",
+          isFeatured: { $ifNull: ["$isFeatured", false] },
+          isTrusted: { $ifNull: ["$isTrusted", false] },
           category_id: "$category_id",
           categoryDetails: "$categoryDetails",
           subCategoryDetails: "$subCategoryDetails",
@@ -2291,8 +2379,8 @@ module.exports = {
           isDeleted: "$isDeleted",
           addedBy: "$addedBy",
           location: "$location",
-          isFeatured: "$isFeatured",
-          isTrusted: "$isTrusted",
+          isFeatured: { $ifNull: ["$isFeatured", false] },
+          isTrusted: { $ifNull: ["$isTrusted", false] },
           category_id: "$category_id",
           // cat_type: "$categories_details.cat_type",
           category_type: "$category_type",
@@ -2403,15 +2491,7 @@ module.exports = {
       // } else {
       //   sortquery = { updatedAt: -1 };
       // }
-      let sortquery = {};
-      if (sortBy && typeof sortBy === "string") {
-        const [rawField, rawOrder] = sortBy.trim().split(/\s+/);
-        const field = rawField || "createdAt";
-        const sortType = rawOrder?.toLowerCase() === "asc" ? 1 : -1;
-        sortquery[field] = sortType;
-      } else {
-        sortquery = { updatedAt: -1 };
-      }
+      const sortquery = buildUserListSortQuery(sortBy, req.query);
 
       if (role) {
         query.role = role;
@@ -5792,15 +5872,7 @@ module.exports = {
       // } else {
       //   sortquery = { updatedAt: -1 };
       // }
-      let sortquery = {};
-      if (sortBy && typeof sortBy === "string") {
-        const [rawField, rawOrder] = sortBy.trim().split(/\s+/);
-        const field = rawField || "createdAt";
-        const sortType = rawOrder?.toLowerCase() === "asc" ? 1 : -1;
-        sortquery[field] = sortType;
-      } else {
-        sortquery = { updatedAt: -1 };
-      }
+      const sortquery = buildUserListSortQuery(sortBy, req.query);
 
       if (req.identity.role == "admin") {
         query.role = { $nin: ["admin"] };
@@ -6105,8 +6177,8 @@ module.exports = {
           isDeleted: "$isDeleted",
           addedBy: "$addedBy",
           location: "$location",
-          isFeatured: "$isFeatured",
-          isTrusted: "$isTrusted",
+          isFeatured: { $ifNull: ["$isFeatured", false] },
+          isTrusted: { $ifNull: ["$isTrusted", false] },
           category_id: "$category_id",
           cat_type: "$categories_details.cat_type",
           sub_category_id: "$sub_category_id",
