@@ -578,30 +578,6 @@ exports.importFirstPromoter = async (req, res) => {
       );
     });
 
-<<<<<<< HEAD
-    if (firstPromoter && firstPromoter.length > 0) {
-      for await (let product of firstPromoter) {
-        let isExists = await FirstPromoter.findOne({ email: product.email, password: product.password });
-        if (!isExists) {
-          product.addedBy = req.identity.id;
-          let newProduct = await FirstPromoter.create(product).fetch();
-
-          const brandCampaignResult = await createBrandAndCampaignForFirstPromoter(product, req.identity.id);
-
-          let updateFields = {};
-          if (brandCampaignResult && brandCampaignResult.brandUser) {
-            updateFields.brand_id = brandCampaignResult.brandUser.id;
-          }
-          if (brandCampaignResult && brandCampaignResult.campaign) {
-            updateFields.campaign_id = brandCampaignResult.campaign.id;
-          }
-
-          if (Object.keys(updateFields).length > 0) {
-            await FirstPromoter.updateOne({ id: newProduct.id }, updateFields);
-          }
-          createdCount++;
-        } else {
-=======
     const actorId = req.identity && req.identity.id ? req.identity.id : undefined;
     const rows = Array.isArray(firstPromoter) ? firstPromoter : [];
     let nonEmptyRowCount = 0;
@@ -639,7 +615,6 @@ exports.importFirstPromoter = async (req, res) => {
         });
 
         if (existing) {
->>>>>>> 90ba072f50b2794e73b6dd0c9b293cf64d3b4aa9
           duplicate++;
           continue;
         }
