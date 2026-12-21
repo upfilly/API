@@ -23,6 +23,242 @@ const { google } = require("googleapis");
 const OAuth2Client = google.auth.OAuth2;
 const stripe = require("stripe")(credentials.PAYMENT_INFO.SECREATKEY);
 
+const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+function safeStringExpr(fieldPath) {
+  return {
+    $cond: [
+      { $in: [{ $type: fieldPath }, ["string", "int", "long", "double", "decimal"]] },
+      { $toString: fieldPath },
+      "",
+    ],
+  };
+}
+
+function buildDateSearchExpr(fieldPath, escapedRegex) {
+  const safeDate = {
+    $convert: { input: fieldPath, to: "date", onError: null, onNull: null },
+  };
+  return {
+    $expr: {
+      $let: {
+        vars: { dt: safeDate },
+        in: {
+          $cond: {
+            if: { $ne: ["$$dt", null] },
+            then: {
+              $or: [
+                {
+                  $regexMatch: {
+                    input: { $dateToString: { format: "%Y-%m-%d", date: "$$dt" } },
+                    regex: escapedRegex,
+                    options: "i",
+                  },
+                },
+                {
+                  $regexMatch: {
+                    input: {
+                      $concat: [
+                        { $dateToString: { format: "%d ", date: "$$dt" } },
+                        {
+                          $arrayElemAt: [
+                            MONTH_NAMES,
+                            { $subtract: [{ $month: "$$dt" }, 1] },
+                          ],
+                        },
+                        { $dateToString: { format: " %Y", date: "$$dt" } },
+                      ],
+                    },
+                    regex: escapedRegex,
+                    options: "i",
+                  },
+                },
+              ],
+            },
+            else: false,
+          },
+        },
+      },
+    },
+  };
+}
+
+function buildUserListSearchOr(rawSearch) {
+  const trimmed = rawSearch ? String(rawSearch).trim() : "";
+  if (!trimmed) return null;
+
+  const escaped = trimmed.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const regexCond = { $regex: escaped, $options: "i" };
+
+  const textFields = [
+    "fullName",
+    "firstName",
+    "lastName",
+    "userName",
+    "brand_name",
+    "business_name",
+    "company_name",
+    "job_title",
+    "email",
+    "billing_email",
+    "company_email",
+    "affiliate_code",
+    "referral_code",
+    "my_code",
+    "mobileNo",
+    "work_phone",
+    "dialCode",
+    "company_mobile_no",
+    "address",
+    "company_address",
+    "country",
+    "state",
+    "city",
+    "pincode",
+    "industry",
+    "sub_domain",
+    "tracking_hostname",
+    "website",
+    "company_url",
+    "taxId",
+    "company_registration_number",
+    "tags",
+    "youtube_username",
+    "instagram_username",
+    "twitter_username",
+    "linkedin_username",
+    "status",
+    "invite_status",
+    "request_status",
+    "affiliate_type",
+    "affiliate_group_name",
+    "cat_type",
+  ];
+
+  const orConditions = textFields.map((field) => ({ [field]: regexCond }));
+
+  // Match combined dialCode + mobileNo (with or without space)
+  orConditions.push({
+    $expr: {
+      $regexMatch: {
+        input: { $concat: [safeStringExpr("$dialCode"), safeStringExpr("$mobileNo")] },
+        regex: escaped,
+        options: "i",
+      },
+    },
+  });
+  orConditions.push({
+    $expr: {
+      $regexMatch: {
+        input: { $concat: [safeStringExpr("$dialCode"), " ", safeStringExpr("$mobileNo")] },
+        regex: escaped,
+        options: "i",
+      },
+    },
+  });
+
+  // Match formatted Creation Date / Last Modified columns
+  orConditions.push(buildDateSearchExpr("$createdAt", escaped));
+  orConditions.push(buildDateSearchExpr("$updatedAt", escaped));
+
+  const lower = trimmed.toLowerCase();
+  if (lower === "trusted") {
+    orConditions.push({ isTrusted: true });
+  } else if (lower === "featured") {
+    orConditions.push({ isFeatured: true });
+  }
+
+  return orConditions;
+}
+
+const USER_LIST_SORT_FIELD_MAP = {
+  name: "fullName",
+  fullname: "fullName",
+  full_name: "fullName",
+  brandname: "brand_name",
+  brand_name: "brand_name",
+  email: "email",
+  status: "status",
+  accountstatus: "status",
+  account_status: "status",
+  istrusted: "isTrusted",
+  is_trusted: "isTrusted",
+  trusted: "isTrusted",
+  isfeatured: "isFeatured",
+  is_featured: "isFeatured",
+  featured: "isFeatured",
+  invitestatus: "invite_status",
+  invite_status: "invite_status",
+  invitationstatus: "invite_status",
+  invitation_status: "invite_status",
+  requeststatus: "request_status",
+  request_status: "request_status",
+  createdat: "createdAt",
+  created_at: "createdAt",
+  creationdate: "createdAt",
+  creation_date: "createdAt",
+  joindate: "createdAt",
+  join_date: "createdAt",
+  updatedat: "updatedAt",
+  updated_at: "updatedAt",
+  lastmodified: "updatedAt",
+  last_modified: "updatedAt",
+};
+
+/**
+ * Parses `sortBy` (and optional separate order params) into a deterministic Mongo `$sort` spec.
+ */
+function buildUserListSortQuery(sortBy, queryParams = {}) {
+  let rawField = "";
+  let rawOrder = "";
+
+  if (typeof sortBy === "string" && sortBy.trim()) {
+    const trimmed = sortBy.trim();
+    if (trimmed.startsWith("-") || trimmed.startsWith("+")) {
+      rawOrder = trimmed.startsWith("-") ? "desc" : "asc";
+      rawField = trimmed.slice(1).trim();
+    } else {
+      const parts = trimmed.split(/[\s,:|]+/).filter(Boolean);
+      rawField = parts[0] || "";
+      rawOrder = parts[1] || "";
+    }
+  } else if (Array.isArray(sortBy) && sortBy.length > 0) {
+    rawField = String(sortBy[0] || "").trim();
+    rawOrder = String(sortBy[1] || "").trim();
+  }
+
+  if (!rawOrder) {
+    rawOrder = String(
+      queryParams.sortOrder ||
+        queryParams.order ||
+        queryParams.sortDirection ||
+        queryParams.direction ||
+        ""
+    ).trim();
+  }
+
+  if (!rawField) {
+    return { updatedAt: -1, _id: -1 };
+  }
+
+  const normalizedKey = rawField.toLowerCase().replace(/\s+/g, "");
+  const field = USER_LIST_SORT_FIELD_MAP[normalizedKey] || rawField;
+  const orderLower = rawOrder.toLowerCase();
+  const sortType =
+    orderLower === "asc" || orderLower === "ascending" || orderLower === "1"
+      ? 1
+      : -1;
+
+  const sortQuery = { [field]: sortType };
+  if (field !== "updatedAt") {
+    sortQuery.updatedAt = -1;
+  }
+  if (field !== "_id" && field !== "id") {
+    sortQuery._id = -1;
+  }
+  return sortQuery;
+}
+
 function generateUserNameFromJSON(data) {
   if (!data || typeof data !== "object") return "";
 
@@ -1726,8 +1962,8 @@ module.exports = {
           isDeleted: "$isDeleted",
           addedBy: "$addedBy",
           location: "$location",
-          isFeatured: "$isFeatured",
-          isTrusted: "$isTrusted",
+          isFeatured: { $ifNull: ["$isFeatured", false] },
+          isTrusted: { $ifNull: ["$isTrusted", false] },
           category_id: "$category_id",
           categoryDetails: "$categoryDetails",
           subCategoryDetails: "$subCategoryDetails",
@@ -2143,8 +2379,8 @@ module.exports = {
           isDeleted: "$isDeleted",
           addedBy: "$addedBy",
           location: "$location",
-          isFeatured: "$isFeatured",
-          isTrusted: "$isTrusted",
+          isFeatured: { $ifNull: ["$isFeatured", false] },
+          isTrusted: { $ifNull: ["$isTrusted", false] },
           category_id: "$category_id",
           // cat_type: "$categories_details.cat_type",
           category_type: "$category_type",
@@ -2255,15 +2491,7 @@ module.exports = {
       // } else {
       //   sortquery = { updatedAt: -1 };
       // }
-      let sortquery = {};
-      if (sortBy && typeof sortBy === "string") {
-        const [rawField, rawOrder] = sortBy.trim().split(/\s+/);
-        const field = rawField || "createdAt";
-        const sortType = rawOrder?.toLowerCase() === "asc" ? 1 : -1;
-        sortquery[field] = sortType;
-      } else {
-        sortquery = { updatedAt: -1 };
-      }
+      const sortquery = buildUserListSortQuery(sortBy, req.query);
 
       if (role) {
         query.role = role;
@@ -5645,18 +5873,9 @@ module.exports = {
       let skipNo = (Number(page) - 1) * Number(count);
       let query = { isDeleted: false };
 
-      if (search) {
-        search = Services.Utils.remove_special_char_exept_underscores(search);
-        query.$or = [
-          { fullName: { $regex: search, $options: "i" } },
-          { email: { $regex: search, $options: "i" } },
-          { affiliate_code: { $regex: search, $options: "i" } },
-          { firstName: { $regex: search, $options: "i" } },
-          { lastName: { $regex: search, $options: "i" } },
-          { mobileNo: { $regex: search, $options: "i" } },
-          { work_phone: { $regex: search, $options: "i" } },
-          { userName: { $regex: search, $options: "i" } },
-        ];
+      const searchOr = buildUserListSearchOr(search);
+      if (searchOr) {
+        query.$or = searchOr;
       }
 
       // let sortquery = {};
@@ -5673,15 +5892,7 @@ module.exports = {
       // } else {
       //   sortquery = { updatedAt: -1 };
       // }
-      let sortquery = {};
-      if (sortBy && typeof sortBy === "string") {
-        const [rawField, rawOrder] = sortBy.trim().split(/\s+/);
-        const field = rawField || "createdAt";
-        const sortType = rawOrder?.toLowerCase() === "asc" ? 1 : -1;
-        sortquery[field] = sortType;
-      } else {
-        sortquery = { updatedAt: -1 };
-      }
+      const sortquery = buildUserListSortQuery(sortBy, req.query);
 
       if (req.identity.role == "admin") {
         query.role = { $nin: ["admin"] };
@@ -5986,8 +6197,8 @@ module.exports = {
           isDeleted: "$isDeleted",
           addedBy: "$addedBy",
           location: "$location",
-          isFeatured: "$isFeatured",
-          isTrusted: "$isTrusted",
+          isFeatured: { $ifNull: ["$isFeatured", false] },
+          isTrusted: { $ifNull: ["$isTrusted", false] },
           category_id: "$category_id",
           cat_type: "$categories_details.cat_type",
           sub_category_id: "$sub_category_id",
@@ -5998,6 +6209,23 @@ module.exports = {
           defaultCurrency: "$defaultCurrency",
           propertyType: "$propertyType",
           userName: "$userName",
+          brand_name: "$brand_name",
+          business_name: "$business_name",
+          website: "$website",
+          tags: "$tags",
+          state: "$state",
+          city: "$city",
+          pincode: "$pincode",
+          dialCode: "$dialCode",
+          company_email: "$company_email",
+          company_address: "$company_address",
+          company_mobile_no: "$company_mobile_no",
+          referral_code: "$referral_code",
+          my_code: "$my_code",
+          youtube_username: "$youtube_username",
+          instagram_username: "$instagram_username",
+          twitter_username: "$twitter_username",
+          linkedin_username: "$linkedin_username",
         },
       };
       pipeline.push(projection);

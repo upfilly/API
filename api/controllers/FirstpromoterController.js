@@ -456,51 +456,129 @@ exports.deleteFirstPromoter = async (req, res) => {
     }
 }
 
+const FIRST_PROMOTER_IMPORT_KEY_MAP = {
+  email: "email",
+  emailaddress: "email",
+  promoteremail: "email",
+  accountemail: "email",
+  password: "password",
+  pass: "password",
+  url: "url",
+  urls: "url",
+  website: "url",
+  websiteurl: "url",
+  link: "url",
+  domain: "url",
+  firstpromoterurl: "url",
+  portalurl: "url",
+  campaignname: "campaignName",
+  campaign: "campaignName",
+  program: "campaignName",
+  programname: "campaignName",
+};
+
+function normalizeFirstPromoterImportRow(rawRow) {
+  const normalized = { email: "", password: "", url: "", campaignName: "" };
+  if (!rawRow || typeof rawRow !== "object") {
+    return normalized;
+  }
+
+  for (const [rawKey, rawVal] of Object.entries(rawRow)) {
+    const cleanKey = String(rawKey || "")
+      .replace(/^\uFEFF/, "")
+      .trim()
+      .toLowerCase()
+      .replace(/[\s_-]+/g, "");
+    const targetField = FIRST_PROMOTER_IMPORT_KEY_MAP[cleanKey];
+    if (!targetField) continue;
+
+    const strVal =
+      rawVal === undefined || rawVal === null ? "" : String(rawVal).trim();
+    if (!normalized[targetField] && strVal) {
+      normalized[targetField] = strVal;
+    }
+  }
+  return normalized;
+}
+
+function escapeImportRegex(str) {
+  return String(str).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 exports.importFirstPromoter = async (req, res) => {
   let duplicate = 0;
   let createdCount = 0;
-  const errors = []; // To collect errors
+  const errors = [];
   let uploadedFile = "";
+  const importDir = path.resolve(process.cwd(), "assets", "imports");
+
   try {
+    fs.mkdirSync(importDir, { recursive: true, mode: 0o755 });
+
     const firstPromoter = await new Promise((resolve, reject) => {
       req.file("file").upload(
-        { maxBytes: 10485760, dirname: "../../assets" }, // Change the directory
+        { maxBytes: 10485760, dirname: importDir },
         function whenDone(err, files) {
           if (err && err.code === "E_EXCEEDS_UPLOAD_LIMIT") {
-            return reject(new Error("File size must be less than 10 MB"));
+            const limitErr = new Error("File size must be less than 10 MB");
+            limitErr.statusCode = 400;
+            return reject(limitErr);
           } else if (err) {
-            return reject(new Error("File upload error"));
+            return reject(new Error(`File upload error: ${err.message || err}`));
           }
 
           if (!files || files.length === 0) {
-            return reject(new Error("No files were uploaded"));
+            const missingErr = new Error("No files were uploaded");
+            missingErr.statusCode = 400;
+            return reject(missingErr);
           }
 
           uploadedFile = files[0];
-          const filename = uploadedFile.filename;
-          const name = uploadedFile.fd;
+          const filename = uploadedFile.filename || "";
+          const ext = path.extname(filename).toLowerCase();
+          const filePath = uploadedFile.fd;
 
-          if (filename.endsWith(".csv")) {
-            // CSV file
+          if (ext === ".csv") {
             const results = [];
-            fs.createReadStream(name)
+            fs.createReadStream(filePath)
               .pipe(csv())
-              .on('data', (data) => results.push(data))
-              .on('end', () => resolve(results))
-              .on('error', (error) => reject(new Error("Error reading CSV file")));
-          } else if (filename.endsWith(".xlsx") || filename.endsWith(".xls")) {
-            // Excel file
-            const workbook = xlsx.readFile(name);
-            const sheetName = workbook.SheetNames[0];
-            const data = xlsx.utils.sheet_to_json(workbook.Sheets[sheetName]);
-            resolve(data);
+              .on("data", (data) => results.push(data))
+              .on("end", () => resolve(results))
+              .on("error", () => {
+                const parseErr = new Error("Error reading CSV file");
+                parseErr.statusCode = 400;
+                reject(parseErr);
+              });
+          } else if (ext === ".xlsx" || ext === ".xls") {
+            try {
+              const workbook = xlsx.readFile(filePath);
+              const sheetName = workbook.SheetNames && workbook.SheetNames[0];
+              if (!sheetName) {
+                return resolve([]);
+              }
+              const data = xlsx.utils.sheet_to_json(workbook.Sheets[sheetName], {
+                defval: "",
+              });
+              resolve(data);
+            } catch (xlsxErr) {
+              const parseErr = new Error(
+                `Error reading Excel file: ${xlsxErr.message || xlsxErr}`
+              );
+              parseErr.statusCode = 400;
+              reject(parseErr);
+            }
           } else {
-            reject(new Error("Unsupported file format"));
+            const fmtErr = new Error(
+              "Unsupported file format. Allowed formats: .csv, .xlsx, .xls"
+            );
+            fmtErr.statusCode = 400;
+            reject(fmtErr);
           }
         }
       );
     });
 
+<<<<<<< HEAD
     if (firstPromoter && firstPromoter.length > 0) {
       for await (let product of firstPromoter) {
         let isExists = await FirstPromoter.findOne({ email: product.email, password: product.password });
@@ -523,41 +601,192 @@ exports.importFirstPromoter = async (req, res) => {
           }
           createdCount++;
         } else {
+=======
+    const actorId = req.identity && req.identity.id ? req.identity.id : undefined;
+    const rows = Array.isArray(firstPromoter) ? firstPromoter : [];
+    let nonEmptyRowCount = 0;
+
+    for (let i = 0; i < rows.length; i++) {
+      const rowNum = i + 2; // 1-indexed header + row
+      const product = normalizeFirstPromoterImportRow(rows[i]);
+
+      if (
+        !product.email &&
+        !product.password &&
+        !product.url &&
+        !product.campaignName
+      ) {
+        continue;
+      }
+      nonEmptyRowCount++;
+
+      if (!product.email) {
+        errors.push({
+          row: rowNum,
+          email: "",
+          message: "Email is required",
+        });
+        continue;
+      }
+
+      try {
+        const existing = await db.collection("firstpromoter").findOne({
+          isDeleted: false,
+          email: {
+            $regex: `^${escapeImportRegex(product.email)}$`,
+            $options: "i",
+          },
+        });
+
+        if (existing) {
+>>>>>>> 90ba072f50b2794e73b6dd0c9b293cf64d3b4aa9
           duplicate++;
+          continue;
         }
+
+        const createPayload = {
+          email: product.email,
+          password: product.password || "",
+          url: product.url || "",
+          campaignName: product.campaignName || "",
+          status: "active",
+          isDeleted: false,
+        };
+        if (actorId) {
+          createPayload.addedBy = actorId;
+          createPayload.updatedBy = actorId;
+        }
+
+        const newProduct = await FirstPromoter.create(createPayload).fetch();
+
+        let responseData = null;
+        if (newProduct.password) {
+          try {
+            responseData = await Services.scalenutServices.exportScalenutData({
+              email: newProduct.email,
+              password: newProduct.password,
+              url: newProduct.url,
+            });
+          } catch (exportErr) {
+            console.error(
+              `exportScalenutData failed for row ${rowNum} (${newProduct.email}):`,
+              exportErr
+            );
+          }
+        }
+
+        const brandCampaignResult = await createBrandAndCampaignForFirstPromoter(
+          product,
+          actorId
+        );
+
+        const updateFields = {
+          filePath:
+            responseData && responseData.success === true && responseData.msg
+              ? responseData.msg
+              : "",
+        };
+        if (brandCampaignResult && brandCampaignResult.brandUser) {
+          updateFields.brand_id = brandCampaignResult.brandUser.id;
+        }
+        if (brandCampaignResult && brandCampaignResult.campaign) {
+          updateFields.campaign_id = brandCampaignResult.campaign.id;
+        }
+
+        await FirstPromoter.updateOne({ id: newProduct.id }, updateFields);
+
+        if (
+          responseData &&
+          responseData.success === true &&
+          Array.isArray(responseData.data) &&
+          responseData.data.length > 0
+        ) {
+          try {
+            const firstPromoterDataRecords = responseData.data.map((record) => ({
+              lead_email: record.lead_email || "",
+              lead_id: record.lead_id || "",
+              sub_id:
+                record.sub_id && ObjectId.isValid(record.sub_id)
+                  ? new ObjectId(record.sub_id)
+                  : record.sub_id || "",
+              earnings: record.earnings
+                ? parseFloat(String(record.earnings).replace("$", "")) || 0
+                : 0,
+              created_at: record.created_at
+                ? new Date(record.created_at)
+                : new Date(),
+              firstPromoterId: newProduct.id,
+              ...(actorId ? { addedBy: actorId, updatedBy: actorId } : {}),
+              status: "active",
+              isDeleted: false,
+              createdAt: new Date(),
+              updatedAt: new Date(),
+            }));
+            await db
+              .collection("firstpromoterdata")
+              .insertMany(firstPromoterDataRecords);
+          } catch (insertErr) {
+            console.error(
+              `Error inserting firstpromoterdata for row ${rowNum}:`,
+              insertErr
+            );
+          }
+        }
+
+        createdCount++;
+      } catch (rowErr) {
+        errors.push({
+          row: rowNum,
+          email: product.email,
+          message: rowErr && rowErr.message ? rowErr.message : String(rowErr),
+        });
       }
     }
 
-    // Remove the uploaded file if no errors
-    if (uploadedFile.fd) {
-      fs.unlink(uploadedFile.fd, (err) => {
-        if (err) {
-          console.error(`Error deleting file: ${uploadedFile.fd}`, err);
-        }
+    if (nonEmptyRowCount === 0 && errors.length === 0) {
+      return res.status(400).json({
+        success: false,
+        message:
+          "No valid rows found in the uploaded file. Expected columns: email (required), password, url, campaignName.",
       });
     }
 
     if (errors.length > 0) {
       return res.status(400).json({
         success: false,
-        message: "Some first-promoters could not be imported",
-        errors: errors,
+        message:
+          createdCount > 0
+            ? `${createdCount} first-promoter imported, ${errors.length} failed`
+            : "Some first-promoters could not be imported",
+        createdCount,
+        duplicates: duplicate,
+        errors,
       });
     }
 
     return res.status(200).json({
       success: true,
       message: `${createdCount} first-promoter imported successfully`,
+      createdCount,
       duplicates: duplicate,
     });
   } catch (err) {
-    return res.status(500).json({
+    const statusCode = err && err.statusCode ? err.statusCode : 500;
+    return res.status(statusCode).json({
       success: false,
       error: {
-        code: 500,
-        message: err.message,
+        code: statusCode,
+        message: err && err.message ? err.message : String(err),
       },
     });
+  } finally {
+    if (uploadedFile && uploadedFile.fd) {
+      fs.unlink(uploadedFile.fd, (unlinkErr) => {
+        if (unlinkErr && unlinkErr.code !== "ENOENT") {
+          console.error(`Error deleting file: ${uploadedFile.fd}`, unlinkErr);
+        }
+      });
+    }
   }
 };
 function buildFirstPromoterDataBasePipeline(extraProjection = {}) {
