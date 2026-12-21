@@ -23,6 +23,154 @@ const { google } = require("googleapis");
 const OAuth2Client = google.auth.OAuth2;
 const stripe = require("stripe")(credentials.PAYMENT_INFO.SECREATKEY);
 
+const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+function safeStringExpr(fieldPath) {
+  return {
+    $cond: [
+      { $in: [{ $type: fieldPath }, ["string", "int", "long", "double", "decimal"]] },
+      { $toString: fieldPath },
+      "",
+    ],
+  };
+}
+
+function buildDateSearchExpr(fieldPath, escapedRegex) {
+  const safeDate = {
+    $convert: { input: fieldPath, to: "date", onError: null, onNull: null },
+  };
+  return {
+    $expr: {
+      $let: {
+        vars: { dt: safeDate },
+        in: {
+          $cond: {
+            if: { $ne: ["$$dt", null] },
+            then: {
+              $or: [
+                {
+                  $regexMatch: {
+                    input: { $dateToString: { format: "%Y-%m-%d", date: "$$dt" } },
+                    regex: escapedRegex,
+                    options: "i",
+                  },
+                },
+                {
+                  $regexMatch: {
+                    input: {
+                      $concat: [
+                        { $dateToString: { format: "%d ", date: "$$dt" } },
+                        {
+                          $arrayElemAt: [
+                            MONTH_NAMES,
+                            { $subtract: [{ $month: "$$dt" }, 1] },
+                          ],
+                        },
+                        { $dateToString: { format: " %Y", date: "$$dt" } },
+                      ],
+                    },
+                    regex: escapedRegex,
+                    options: "i",
+                  },
+                },
+              ],
+            },
+            else: false,
+          },
+        },
+      },
+    },
+  };
+}
+
+function buildUserListSearchOr(rawSearch) {
+  const trimmed = rawSearch ? String(rawSearch).trim() : "";
+  if (!trimmed) return null;
+
+  const escaped = trimmed.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const regexCond = { $regex: escaped, $options: "i" };
+
+  const textFields = [
+    "fullName",
+    "firstName",
+    "lastName",
+    "userName",
+    "brand_name",
+    "business_name",
+    "company_name",
+    "job_title",
+    "email",
+    "billing_email",
+    "company_email",
+    "affiliate_code",
+    "referral_code",
+    "my_code",
+    "mobileNo",
+    "work_phone",
+    "dialCode",
+    "company_mobile_no",
+    "address",
+    "company_address",
+    "country",
+    "state",
+    "city",
+    "pincode",
+    "industry",
+    "sub_domain",
+    "tracking_hostname",
+    "website",
+    "company_url",
+    "taxId",
+    "company_registration_number",
+    "tags",
+    "youtube_username",
+    "instagram_username",
+    "twitter_username",
+    "linkedin_username",
+    "status",
+    "invite_status",
+    "request_status",
+    "affiliate_type",
+    "affiliate_group_name",
+    "cat_type",
+  ];
+
+  const orConditions = textFields.map((field) => ({ [field]: regexCond }));
+
+  // Match combined dialCode + mobileNo (with or without space)
+  orConditions.push({
+    $expr: {
+      $regexMatch: {
+        input: { $concat: [safeStringExpr("$dialCode"), safeStringExpr("$mobileNo")] },
+        regex: escaped,
+        options: "i",
+      },
+    },
+  });
+  orConditions.push({
+    $expr: {
+      $regexMatch: {
+        input: { $concat: [safeStringExpr("$dialCode"), " ", safeStringExpr("$mobileNo")] },
+        regex: escaped,
+        options: "i",
+      },
+    },
+  });
+
+  // Match formatted Creation Date / Last Modified columns
+  orConditions.push(buildDateSearchExpr("$createdAt", escaped));
+  orConditions.push(buildDateSearchExpr("$updatedAt", escaped));
+
+  const lower = trimmed.toLowerCase();
+  if (lower === "trusted") {
+    orConditions.push({ isTrusted: true });
+  } else if (lower === "featured") {
+    orConditions.push({ isFeatured: true });
+  }
+
+  return orConditions;
+}
+
 function generateUserNameFromJSON(data) {
   if (!data || typeof data !== "object") return "";
 
@@ -5625,18 +5773,9 @@ module.exports = {
       let skipNo = (Number(page) - 1) * Number(count);
       let query = { isDeleted: false };
 
-      if (search) {
-        search = Services.Utils.remove_special_char_exept_underscores(search);
-        query.$or = [
-          { fullName: { $regex: search, $options: "i" } },
-          { email: { $regex: search, $options: "i" } },
-          { affiliate_code: { $regex: search, $options: "i" } },
-          { firstName: { $regex: search, $options: "i" } },
-          { lastName: { $regex: search, $options: "i" } },
-          { mobileNo: { $regex: search, $options: "i" } },
-          { work_phone: { $regex: search, $options: "i" } },
-          { userName: { $regex: search, $options: "i" } },
-        ];
+      const searchOr = buildUserListSearchOr(search);
+      if (searchOr) {
+        query.$or = searchOr;
       }
 
       // let sortquery = {};
@@ -5978,6 +6117,23 @@ module.exports = {
           defaultCurrency: "$defaultCurrency",
           propertyType: "$propertyType",
           userName: "$userName",
+          brand_name: "$brand_name",
+          business_name: "$business_name",
+          website: "$website",
+          tags: "$tags",
+          state: "$state",
+          city: "$city",
+          pincode: "$pincode",
+          dialCode: "$dialCode",
+          company_email: "$company_email",
+          company_address: "$company_address",
+          company_mobile_no: "$company_mobile_no",
+          referral_code: "$referral_code",
+          my_code: "$my_code",
+          youtube_username: "$youtube_username",
+          instagram_username: "$instagram_username",
+          twitter_username: "$twitter_username",
+          linkedin_username: "$linkedin_username",
         },
       };
       pipeline.push(projection);
