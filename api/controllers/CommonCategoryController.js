@@ -80,6 +80,8 @@ exports.editCommonCategory = async (req, res) => {
         req.body.updatedBy = req.identity.id;
         req.body.name = req.body.name.toLowerCase();
         delete req.body.type;
+        delete req.body.id;
+        delete req.body.main_category_name;
 
         let get_category = await CommonCategories.findOne({ id: id, isDeleted: false });
         if (!get_category) {
