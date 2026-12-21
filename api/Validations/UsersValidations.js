@@ -468,9 +468,9 @@ exports.editProfile = async (req, res, next) => {
         isTrusted: Joi.boolean().optional(),
         isFeatured: Joi.boolean().optional(),
 
-        category_id: Joi.array().allow(null),
-        sub_category_id: Joi.array().allow(null),
-        sub_child_category_id: Joi.array().allow(null),
+        category_id: Joi.alternatives().try(Joi.array(), Joi.string().valid("")).optional().allow(null),
+        sub_category_id: Joi.alternatives().try(Joi.array(), Joi.string().valid("")).optional().allow(null),
+        sub_child_category_id: Joi.alternatives().try(Joi.array(), Joi.string().valid("")).optional().allow(null),
         affiliate_website: Joi.array().allow(null),
 
         step: Joi.number().optional().min(1).max(4),

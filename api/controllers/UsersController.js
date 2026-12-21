@@ -4179,6 +4179,12 @@ module.exports = {
         throw validation_result.message;
       }
 
+      for (const field of ["category_id", "sub_category_id", "sub_child_category_id"]) {
+        if (req.body[field] === "") {
+          req.body[field] = [];
+        }
+      }
+
       let {
         id,
         email,
