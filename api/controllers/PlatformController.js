@@ -12,6 +12,7 @@
 const multiTenant = require('../utils/multiTenant');
 const tenantHost = require('../services/tenantHost.service');
 const tenantProvision = require('../services/tenantProvision.service');
+const ShopifyService = require('../services/ShopifyService');
  var safeCred = require('../../config/local.js');
 module.exports = {
   /**
@@ -142,6 +143,8 @@ module.exports = {
           paymentMethodType: resolvedPaymentMethodType,
           plan_status: 'pending_payment',
           status: 'active',
+          shopify_connected: false,
+          shopify_status: 'not_connected',
           branding: {
             brand_name: business_name,
             currency: currency || 'USD',
@@ -161,6 +164,8 @@ module.exports = {
           paymentMethodType: resolvedPaymentMethodType,
           plan_status: 'pending_payment',
           status: 'active',
+          shopify_connected: false,
+          shopify_status: 'not_connected',
           branding: {
             brand_name: business_name,
             currency: currency || 'USD',
@@ -202,6 +207,16 @@ module.exports = {
         try { await masterDb.collection('domainmappings').insertOne(mappingDoc); } catch (e) {}
       }
 
+      // 6. Optional non-blocking Shopify OAuth initiation if store domain supplied at registration
+      const requestedShopDomain =
+        req.body.shopify_shop_domain || req.body.shopify_domain || req.body.shop_domain || null;
+      const shopifyResult = await ShopifyService.prepareOnboardingShopifyConnection({
+        tenant: newTenant,
+        shopDomain: requestedShopDomain,
+        returnUrl: req.body.shopify_return_url || null,
+        masterDb
+      });
+
       return res.status(201).json({
         success: true,
         code: 201,
@@ -213,7 +228,8 @@ module.exports = {
           domain: `${newTenant.subdomain}.${tenantHost.getPrimaryBaseDomain()}`,
           dedicated_database: newTenant.db_name,
           plan_status: newTenant.plan_status,
-          paymentMethodType: resolvedPaymentMethodType
+          paymentMethodType: resolvedPaymentMethodType,
+          shopify: shopifyResult
         }
       });
     } catch (err) {

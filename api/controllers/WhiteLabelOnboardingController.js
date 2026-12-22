@@ -17,6 +17,7 @@ const tenantHost = require('../services/tenantHost.service');
 const tenantProvision = require('../services/tenantProvision.service');
 const CommonServices = require('../services/CommonServices');
 const Emails = require('../Emails/index');
+const ShopifyService = require('../services/ShopifyService');
 
 module.exports = {
   /**
@@ -579,6 +580,8 @@ module.exports = {
         onboarding_progress: progress,
         plan_status: 'active',
         status: 'active',
+        shopify_connected: Boolean(tenant.shopify_connected),
+        shopify_status: tenant.shopify_status || 'not_connected',
         updatedAt: new Date()
       };
       if (hasBothStripeKeys) {
@@ -671,6 +674,15 @@ module.exports = {
         portal_login_url: `${portalUrl}/admin/login`
       };
 
+      const requestedShopDomain =
+        req.body.shopify_shop_domain || req.body.shopify_domain || req.body.shop_domain || null;
+      const shopifyResult = await ShopifyService.prepareOnboardingShopifyConnection({
+        tenant,
+        shopDomain: requestedShopDomain,
+        returnUrl: req.body.shopify_return_url || null,
+        masterDb
+      });
+
       return res.status(201).json({
         success: true,
         code: 201,
@@ -685,7 +697,8 @@ module.exports = {
           whitelabel_type: tenant.whitelabel_type,
           paymentMethodType: tenant.paymentMethodType || null,
           branch_next_step: branchNextStep,
-          branch_details: nextStepDetails
+          branch_details: nextStepDetails,
+          shopify: shopifyResult
         }
       });
     } catch (err) {
@@ -772,7 +785,10 @@ module.exports = {
             subdomain: (tenant.subdomain && !tenant.subdomain.startsWith('draft-')) ? tenant.subdomain : '',
             tracking_domain: tenant.tracking_domain,
             tracking_domain_status: tenant.tracking_domain_status,
-            paymentMethodType: tenant.paymentMethodType || (existingMasterUser && existingMasterUser.paymentMethodType) || null
+            paymentMethodType: tenant.paymentMethodType || (existingMasterUser && existingMasterUser.paymentMethodType) || null,
+            shopify_connected: Boolean(tenant.shopify_connected),
+            shopify_shop_domain: tenant.shopify_shop_domain || null,
+            shopify_status: tenant.shopify_status || 'not_connected'
           }
         }
       });

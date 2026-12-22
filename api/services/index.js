@@ -19,7 +19,8 @@ module.exports = {
     generateAffiliateLink: require('./generateLinkServices'),
     scalenutServices: require('./scalenutServices'),
     activityHistoryServices: require('./ActivityHistoryService'),
-    DatabaseBackupService: require('./DatabaseBackupService')
+    DatabaseBackupService: require('./DatabaseBackupService'),
+    ShopifyService: require('./ShopifyService')
 
 
 }

@@ -28,6 +28,10 @@ module.exports.policies = {
     '*': true,
   },
 
+  WhiteLabelShopifyController: {
+    callback: true,
+  },
+
 
   UsersController: {
     // 'adminSignin': true,

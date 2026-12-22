@@ -256,6 +256,33 @@ module.exports = {
     deletedAt: {
       type: 'ref',
       columnType: 'datetime'
+    },
+
+    // Shopify Connection Summary Metadata (Never stores secrets/tokens)
+    shopify_connected: {
+      type: 'boolean',
+      defaultsTo: false
+    },
+    shopify_shop_domain: {
+      type: 'string',
+      allowNull: true
+    },
+    shopify_shop_id: {
+      type: 'string',
+      allowNull: true
+    },
+    shopify_status: {
+      type: 'string',
+      isIn: ['not_connected', 'pending', 'connected', 'disconnected', 'error'],
+      defaultsTo: 'not_connected'
+    },
+    shopify_connected_at: {
+      type: 'ref',
+      columnType: 'datetime'
+    },
+    shopify_last_synced_at: {
+      type: 'ref',
+      columnType: 'datetime'
     }
   }
 };

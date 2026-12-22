@@ -76,6 +76,14 @@ module.exports.routes = {
   "post /platform/domain/verify-cname": "WhiteLabelOnboardingController.verifyTrackingDomainCname",
 
   /**
+   * White-Label Shopify OAuth Connection Endpoints
+   */
+  "post /api/whitelabel/shopify/connect": "WhiteLabelShopifyController.connect",
+  "get /api/whitelabel/shopify/callback": "WhiteLabelShopifyController.callback",
+  "get /api/whitelabel/shopify/status": "WhiteLabelShopifyController.status",
+  "delete /api/whitelabel/shopify/disconnect": "WhiteLabelShopifyController.disconnect",
+
+  /**
    * @Onboarding
    */
   "post /admin/signin": "UsersController.adminSignin",

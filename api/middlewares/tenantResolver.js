@@ -98,6 +98,7 @@ async function findTenantByUserToken(req, rawHost) {
 const TENANT_AGNOSTIC_PATH_PREFIXES = [
   '/platform/',
   '/admin/whitelabel/',
+  '/api/whitelabel/shopify/callback',
   '/health',
   '/favicon.ico',
   '/assets/',
