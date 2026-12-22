@@ -1237,9 +1237,16 @@ exports.getAllCampaignsForBrand = async (req, res) => {
                   $and: [
                     { $eq: ["$brand_id", "$$brand_id"] },
                     { $eq: ["$campaign_id", "$$campaign"] },
+                    { $eq: ["$status", "accepted"] },
                     { $eq: ["$isDeleted", "$$isDeleted"] },
+                    { $ne: ["$affiliate_id", null] },
                   ],
                 },
+              },
+            },
+            {
+              $group: {
+                _id: "$affiliate_id",
               },
             },
           ],
@@ -2000,21 +2007,41 @@ exports.campaignAffiliates = async (req, res) => {
     count = parseInt(count) || 20;
     const skip = (page - 1) * count;
 
-    const total = await BrandAffiliateAssociation.count({
+    const rawAffiliates = await BrandAffiliateAssociation.find({
       brand_id: brand,
       campaign_id: campaign,
       status: "accepted",
-    });
-
-    const affiliates = await BrandAffiliateAssociation.find({
-      brand_id: brand,
-      campaign_id: campaign,
-      status: "accepted",
+      isDeleted: false,
     })
       .sort({ createdAt: -1 })
-      .skip(skip)
-      .limit(count)
       .populate("affiliate_id");
+
+    // Sort so active/most recently updated association wins when deduplicating by affiliate_id
+    const sortedAffiliates = [...(rawAffiliates || [])].sort((a, b) => {
+      const aActive = a?.isActive === true ? 1 : 0;
+      const bActive = b?.isActive === true ? 1 : 0;
+      if (aActive !== bActive) return bActive - aActive;
+      const aTime = new Date(a?.updatedAt || a?.createdAt || 0).getTime();
+      const bTime = new Date(b?.updatedAt || b?.createdAt || 0).getTime();
+      return bTime - aTime;
+    });
+
+    const seenAffiliateIds = new Set();
+    const uniqueAffiliates = [];
+    for (const assoc of sortedAffiliates) {
+      if (!assoc || assoc.isDeleted === true) continue;
+      const affObj = assoc.affiliate_id;
+      const affId =
+        affObj && typeof affObj === "object"
+          ? String(affObj.id || affObj._id || "")
+          : String(affObj || "");
+      if (!affId || seenAffiliateIds.has(affId)) continue;
+      seenAffiliateIds.add(affId);
+      uniqueAffiliates.push(assoc);
+    }
+
+    const total = uniqueAffiliates.length;
+    const affiliates = uniqueAffiliates.slice(skip, skip + count);
 
     const data = {
       total,
