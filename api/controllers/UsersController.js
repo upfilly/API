@@ -319,6 +319,7 @@ async function runUserSignin(req, res, activeTenant) {
 
   delete user.stripe_customer_id;
   delete user.status;
+  attachAffiliateProfileStatus(user);
 
   let permission_query = {};
 
@@ -852,6 +853,36 @@ function hasCompletedRequiredTenantProfile(user) {
   const hasPhone = !!(user.mobileNo || user.phone);
   const hasLocation = !!(user.address && user.country && user.city);
   return hasName && hasEmail && hasPhone && hasLocation;
+}
+
+function getAffiliateMissingProfileFields(user) {
+  if (!user || typeof user !== "object") {
+    return ["name", "email", "mobileNo", "address", "country", "city", "affiliate_type"];
+  }
+  const cleanStr = (val) => (typeof val === "string" ? val.trim() : val ? String(val).trim() : "");
+  const missing = [];
+  if (!cleanStr(user.fullName) && !cleanStr(user.firstName)) missing.push("name");
+  if (!cleanStr(user.email)) missing.push("email");
+  if (!cleanStr(user.mobileNo) && !cleanStr(user.phone) && !cleanStr(user.work_phone)) missing.push("mobileNo");
+  if (!cleanStr(user.address)) missing.push("address");
+  if (!cleanStr(user.country)) missing.push("country");
+  if (!cleanStr(user.city)) missing.push("city");
+  if (!cleanStr(user.affiliate_type)) missing.push("affiliate_type");
+  return missing;
+}
+
+function hasCompletedAffiliateProfile(user) {
+  return getAffiliateMissingProfileFields(user).length === 0;
+}
+
+function attachAffiliateProfileStatus(user) {
+  if (!user || typeof user !== "object") return user;
+  if (String(user.role || "").toLowerCase() === "affiliate") {
+    const missing = getAffiliateMissingProfileFields(user);
+    user.profile_completed = missing.length === 0;
+    user.missing_profile_fields = missing;
+  }
+  return user;
 }
 
 function generateUserNameFromJSON(data) {
@@ -1404,6 +1435,13 @@ module.exports = {
 
       if (role == "brand") {
         req.body.isVerified = "Y";
+      }
+      if (role === "affiliate") {
+        const affComplete = hasCompletedAffiliateProfile(req.body);
+        req.body.profile_completed = affComplete;
+        if (!affComplete) {
+          req.body.request_status = "pending";
+        }
       }
       if (req.tenant && req.tenant.subdomain && !req.body.sub_domain) {
         req.body.sub_domain = req.tenant.subdomain;
@@ -2806,6 +2844,34 @@ module.exports = {
           sub_category_id: "$sub_category_id",
           sub_child_category_id: "$sub_child_category_id",
           request_status: "$request_status",
+          profile_completed: {
+            $cond: [
+              { $eq: ["$role", "affiliate"] },
+              {
+                $and: [
+                  {
+                    $or: [
+                      { $gt: [{ $strLenCP: { $trim: { input: { $ifNull: ["$fullName", ""] } } } }, 0] },
+                      { $gt: [{ $strLenCP: { $trim: { input: { $ifNull: ["$firstName", ""] } } } }, 0] },
+                    ],
+                  },
+                  { $gt: [{ $strLenCP: { $trim: { input: { $ifNull: ["$email", ""] } } } }, 0] },
+                  {
+                    $or: [
+                      { $gt: [{ $strLenCP: { $trim: { input: { $ifNull: ["$mobileNo", ""] } } } }, 0] },
+                      { $gt: [{ $strLenCP: { $trim: { input: { $ifNull: ["$phone", ""] } } } }, 0] },
+                      { $gt: [{ $strLenCP: { $trim: { input: { $ifNull: ["$work_phone", ""] } } } }, 0] },
+                    ],
+                  },
+                  { $gt: [{ $strLenCP: { $trim: { input: { $ifNull: ["$address", ""] } } } }, 0] },
+                  { $gt: [{ $strLenCP: { $trim: { input: { $ifNull: ["$country", ""] } } } }, 0] },
+                  { $gt: [{ $strLenCP: { $trim: { input: { $ifNull: ["$city", ""] } } } }, 0] },
+                  { $gt: [{ $strLenCP: { $trim: { input: { $ifNull: ["$affiliate_type", ""] } } } }, 0] },
+                ],
+              },
+              { $ifNull: ["$profile_completed", false] },
+            ],
+          },
           logo1 : "$logo1",
           affiliateSignupText : "$affiliateSignupText",
           payout_amount : "$payout_amount",
@@ -3601,6 +3667,7 @@ module.exports = {
 
         const masterTenant = await fetchMasterTenantForUser(activeTenant, get_user);
         attachWhiteLabelDetails(get_user, masterTenant);
+        attachAffiliateProfileStatus(get_user);
 
         response.success(get_user, constants.user.FETCHED, req, res);
         return true;
@@ -3872,6 +3939,7 @@ module.exports = {
             });
             get_user.campaign_details = get_campaign;
           }
+          attachAffiliateProfileStatus(get_user);
         }
 
         return response.success(get_user, constants.user.FETCHED, req, res);
@@ -4464,6 +4532,21 @@ module.exports = {
             });
           } catch (syncErr) {
             console.warn("editProfile: Failed syncing tenant profile to master:", syncErr.message);
+          }
+        }
+
+        // Update affiliate profile_completed flag when affiliate completes required profile fields
+        if (String(update_user.role || "").toLowerCase() === "affiliate") {
+          const isAffiliateComplete = hasCompletedAffiliateProfile(update_user);
+          if (Boolean(update_user.profile_completed) !== isAffiliateComplete) {
+            try {
+              await Users.updateOne(
+                { id: update_user.id },
+                { profile_completed: isAffiliateComplete }
+              );
+            } catch (affSyncErr) {
+              console.warn("editProfile: Failed syncing affiliate profile_completed:", affSyncErr.message);
+            }
           }
         }
 
@@ -6722,6 +6805,34 @@ module.exports = {
           sub_category_id: "$sub_category_id",
           sub_child_category_id: "$sub_child_category_id",
           request_status: "$request_status",
+          profile_completed: {
+            $cond: [
+              { $eq: ["$role", "affiliate"] },
+              {
+                $and: [
+                  {
+                    $or: [
+                      { $gt: [{ $strLenCP: { $trim: { input: { $ifNull: ["$fullName", ""] } } } }, 0] },
+                      { $gt: [{ $strLenCP: { $trim: { input: { $ifNull: ["$firstName", ""] } } } }, 0] },
+                    ],
+                  },
+                  { $gt: [{ $strLenCP: { $trim: { input: { $ifNull: ["$email", ""] } } } }, 0] },
+                  {
+                    $or: [
+                      { $gt: [{ $strLenCP: { $trim: { input: { $ifNull: ["$mobileNo", ""] } } } }, 0] },
+                      { $gt: [{ $strLenCP: { $trim: { input: { $ifNull: ["$phone", ""] } } } }, 0] },
+                      { $gt: [{ $strLenCP: { $trim: { input: { $ifNull: ["$work_phone", ""] } } } }, 0] },
+                    ],
+                  },
+                  { $gt: [{ $strLenCP: { $trim: { input: { $ifNull: ["$address", ""] } } } }, 0] },
+                  { $gt: [{ $strLenCP: { $trim: { input: { $ifNull: ["$country", ""] } } } }, 0] },
+                  { $gt: [{ $strLenCP: { $trim: { input: { $ifNull: ["$city", ""] } } } }, 0] },
+                  { $gt: [{ $strLenCP: { $trim: { input: { $ifNull: ["$affiliate_type", ""] } } } }, 0] },
+                ],
+              },
+              { $ifNull: ["$profile_completed", false] },
+            ],
+          },
           timezone: "$timezone",
           currencies: "$currencies",
           defaultCurrency: "$defaultCurrency",
@@ -6816,6 +6927,31 @@ module.exports = {
         throw "status must be 'accepted' (or 'approved'), 'rejected', or 'pending'.";
       }
 
+      const targetUser = await Users.findOne({ id: id, isDeleted: false });
+      if (!targetUser) {
+        throw constants.user.INVALID_ID;
+      }
+
+      if (
+        ["accepted", "rejected"].includes(normalizedStatus) &&
+        String(targetUser.role || "").toLowerCase() === "affiliate"
+      ) {
+        const missingFields = getAffiliateMissingProfileFields(targetUser);
+        if (missingFields.length > 0) {
+          return res.status(400).json({
+            success: false,
+            error: {
+              code: 400,
+              message: constants.user.AFFILIATE_PROFILE_INCOMPLETE,
+              data: {
+                profile_completed: false,
+                missing_fields: missingFields,
+              },
+            },
+          });
+        }
+      }
+
       const updateFields = { request_status: normalizedStatus };
       if (reason !== undefined) {
         updateFields.reason = reason ? String(reason).trim() : "";
@@ -6826,6 +6962,9 @@ module.exports = {
         updateFields.device_token = "";
       } else if (normalizedStatus === "accepted") {
         updateFields.status = "active";
+        if (String(targetUser.role || "").toLowerCase() === "affiliate") {
+          updateFields.profile_completed = true;
+        }
       }
 
       const updateStatus = await Users.updateOne({ id: id }, updateFields);

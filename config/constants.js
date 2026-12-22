@@ -64,6 +64,7 @@ module.exports.constants = {
     FETCH : "Data fetch successfully",
     USERNAMENOTEXIST : "Successfully.",
     BRAND_ID_NOTEXIST: "This brand id not exist.",
+    AFFILIATE_PROFILE_INCOMPLETE: "Affiliate must complete their profile first before you can accept or reject it.",
 
   },
   COMMON: {

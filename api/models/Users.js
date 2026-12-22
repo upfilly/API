@@ -211,6 +211,7 @@ module.exports = {
     back_image: { type: "string" },
 
     request_status: { type: 'string', isIn: ['pending', 'accepted', "rejected"], defaultsTo: 'pending' },
+    profile_completed: { type: 'Boolean', defaultsTo: false },
     reason: { type: "string" },
     token_invalidated_at: { type: 'ref', columnType: 'datetime' },
     timezone: { type: "string" },
