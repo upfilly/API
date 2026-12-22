@@ -400,6 +400,136 @@ async function resolveMasterCategoryList(ids, collectionName, fallbackModel) {
 }
 
 /**
+ * Batch-populate categoryDetails, subCategoryDetails, and subChildCategoryDetails from Master DB
+ * for records returned by tenant-scoped aggregations where commoncategories/subchildcategory live in Master DB.
+ */
+async function hydrateAffiliateCategoryDetailsFromMaster(records) {
+  if (!Array.isArray(records) || records.length === 0) return records;
+
+  const extractIds = (val) => {
+    if (!Array.isArray(val)) return [];
+    return val
+      .map((entry) => {
+        if (!entry) return "";
+        if (typeof entry === "object") return String(entry._id || entry.id || "").trim();
+        return String(entry).trim();
+      })
+      .filter((id) => ObjectId.isValid(id));
+  };
+
+  const catIdSet = new Set();
+  const subChildIdSet = new Set();
+
+  for (const row of records) {
+    if (!row || typeof row !== "object") continue;
+    for (const cid of extractIds(row.category_id)) catIdSet.add(cid);
+    for (const scid of extractIds(row.sub_category_id)) catIdSet.add(scid);
+    for (const sccid of extractIds(row.sub_child_category_id)) subChildIdSet.add(sccid);
+  }
+
+  if (catIdSet.size === 0 && subChildIdSet.size === 0) {
+    return records;
+  }
+
+  let masterDb = null;
+  try {
+    masterDb = await multiTenant.getMasterDb();
+  } catch (err) {
+    if (typeof sails !== "undefined" && sails.log) {
+      sails.log.warn("hydrateAffiliateCategoryDetailsFromMaster: failed getting masterDb:", err.message);
+    }
+  }
+  if (!masterDb) return records;
+
+  const catMap = new Map();
+  const subChildMap = new Map();
+
+  try {
+    const queries = [];
+    if (catIdSet.size > 0) {
+      const catObjectIds = Array.from(catIdSet).map((id) => new ObjectId(id));
+      queries.push(
+        masterDb
+          .collection("commoncategories")
+          .find({ _id: { $in: catObjectIds }, isDeleted: false })
+          .project({ _id: 1, name: 1, cat_type: 1 })
+          .toArray()
+          .then((docs) => {
+            for (const d of docs) {
+              catMap.set(String(d._id), {
+                _id: d._id,
+                id: String(d._id),
+                name: d.name,
+                ...(d.cat_type !== undefined ? { cat_type: d.cat_type } : {}),
+              });
+            }
+          })
+      );
+    }
+    if (subChildIdSet.size > 0) {
+      const subChildObjectIds = Array.from(subChildIdSet).map((id) => new ObjectId(id));
+      queries.push(
+        masterDb
+          .collection("subchildcategory")
+          .find({ _id: { $in: subChildObjectIds }, isDeleted: false })
+          .project({ _id: 1, name: 1 })
+          .toArray()
+          .then((docs) => {
+            for (const d of docs) {
+              subChildMap.set(String(d._id), {
+                _id: d._id,
+                id: String(d._id),
+                name: d.name,
+              });
+            }
+          })
+      );
+    }
+    await Promise.all(queries);
+  } catch (err) {
+    if (typeof sails !== "undefined" && sails.log) {
+      sails.log.warn("hydrateAffiliateCategoryDetailsFromMaster: query failed:", err.message);
+    }
+    return records;
+  }
+
+  for (const row of records) {
+    if (!row || typeof row !== "object") continue;
+
+    if (!Array.isArray(row.categoryDetails) || row.categoryDetails.length === 0) {
+      const ids = extractIds(row.category_id);
+      if (ids.length > 0 && catMap.size > 0) {
+        row.categoryDetails = ids.map((id) => catMap.get(id)).filter(Boolean);
+      }
+    }
+    if (!Array.isArray(row.subCategoryDetails) || row.subCategoryDetails.length === 0) {
+      const ids = extractIds(row.sub_category_id);
+      if (ids.length > 0 && catMap.size > 0) {
+        row.subCategoryDetails = ids
+          .map((id) => {
+            const doc = catMap.get(id);
+            return doc ? { _id: doc._id, id: doc.id, name: doc.name } : null;
+          })
+          .filter(Boolean);
+      }
+    }
+    if (!Array.isArray(row.subChildCategoryDetails) || row.subChildCategoryDetails.length === 0) {
+      const ids = extractIds(row.sub_child_category_id);
+      if (ids.length > 0 && (subChildMap.size > 0 || catMap.size > 0)) {
+        row.subChildCategoryDetails = ids
+          .map((id) => {
+            const doc = subChildMap.get(id) || catMap.get(id);
+            return doc ? { _id: doc._id, id: doc.id, name: doc.name } : null;
+          })
+          .filter(Boolean);
+      }
+    }
+  }
+
+  return records;
+}
+
+/**
  * Normalize affiliate payment method selection and payout details.
  */
 function normalizeAffiliatePaymentFields(body) {
@@ -2060,10 +2190,23 @@ module.exports = {
                 $cond: {
                   if: { $isArray: "$category_id" },
                   then: {
-                    $map: {
-                      input: "$category_id",
-                      as: "id",
-                      in: { $toObjectId: "$$id" },
+                    $filter: {
+                      input: {
+                        $map: {
+                          input: "$category_id",
+                          as: "id",
+                          in: {
+                            $convert: {
+                              input: "$$id",
+                              to: "objectId",
+                              onError: null,
+                              onNull: null,
+                            },
+                          },
+                        },
+                      },
+                      as: "cid",
+                      cond: { $ne: ["$$cid", null] },
                     },
                   },
                   else: [],
@@ -2100,10 +2243,23 @@ module.exports = {
                 $cond: {
                   if: { $isArray: "$sub_category_id" },
                   then: {
-                    $map: {
-                      input: "$sub_category_id",
-                      as: "id",
-                      in: { $toObjectId: "$$id" },
+                    $filter: {
+                      input: {
+                        $map: {
+                          input: "$sub_category_id",
+                          as: "id",
+                          in: {
+                            $convert: {
+                              input: "$$id",
+                              to: "objectId",
+                              onError: null,
+                              onNull: null,
+                            },
+                          },
+                        },
+                      },
+                      as: "cid",
+                      cond: { $ne: ["$$cid", null] },
                     },
                   },
                   else: [],
@@ -2133,16 +2289,29 @@ module.exports = {
         },
         {
           $lookup: {
-            from: "commoncategories",
+            from: "subchildcategory",
             let: {
               sub_child_category_ids: {
                 $cond: {
                   if: { $isArray: "$sub_child_category_id" },
                   then: {
-                    $map: {
-                      input: "$sub_child_category_id",
-                      as: "id",
-                      in: { $toObjectId: "$$id" },
+                    $filter: {
+                      input: {
+                        $map: {
+                          input: "$sub_child_category_id",
+                          as: "id",
+                          in: {
+                            $convert: {
+                              input: "$$id",
+                              to: "objectId",
+                              onError: null,
+                              onNull: null,
+                            },
+                          },
+                        },
+                      },
+                      as: "cid",
+                      cond: { $ne: ["$$cid", null] },
                     },
                   },
                   else: [],
@@ -2534,6 +2703,8 @@ module.exports = {
       if (!req.param("page") && !req.param("count")) {
         resData.data = totalResult ? totalResult : [];
       }
+
+      await hydrateAffiliateCategoryDetailsFromMaster(resData.data);
 
       // for (let itm of result) {
       //   const data = await BrandAffiliateAssociation.find({
@@ -2930,6 +3101,8 @@ module.exports = {
       if (!req.param("page") && !req.param("count")) {
         resData.data = totalResult ? totalResult : [];
       }
+
+      await hydrateAffiliateCategoryDetailsFromMaster(resData.data);
       return response.success(resData, constants.user.FETCHED_ALL, req, res);
     } catch (error) {
       // console.log(error, "---err");
@@ -3188,6 +3361,8 @@ module.exports = {
       if (!req.param("page") && !req.param("count")) {
         resData.data = totalResult ? totalResult : [];
       }
+
+      await hydrateAffiliateCategoryDetailsFromMaster(resData.data);
       return response.success(resData, constants.user.FETCHED_ALL, req, res);
     } catch (error) {
       // console.log(error, "---err");
@@ -6898,6 +7073,8 @@ module.exports = {
       if (!req.param("page") && !req.param("count")) {
         resData.data = totalResult ? totalResult : [];
       }
+
+      await hydrateAffiliateCategoryDetailsFromMaster(resData.data);
       return response.success(resData, constants.user.FETCHED_ALL, req, res);
     } catch (error) {
       // console.log(error, "---err");
@@ -7192,6 +7369,8 @@ module.exports = {
       if (!req.param("page") && !req.param("count")) {
         resData.data = totalResult ? totalResult : [];
       }
+
+      await hydrateAffiliateCategoryDetailsFromMaster(resData.data);
       return response.success(resData, constants.user.FETCH, req, res);
     } catch (error) {
       console.log(error, "---err");
