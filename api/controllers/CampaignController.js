@@ -918,6 +918,49 @@ exports.getAllCampaignRequestsForAffiliate = async (req, res) => {
       {
         $match: new_query,
       },
+      {
+        $addFields: {
+          _dedupIsActiveRank: { $cond: [{ $eq: ["$isActive", true] }, 1, 0] },
+          _dedupStatusRank: {
+            $switch: {
+              branches: [
+                { case: { $eq: ["$status", "accepted"] }, then: 5 },
+                { case: { $eq: ["$status", "requested"] }, then: 4 },
+                { case: { $eq: ["$status", "pending"] }, then: 3 },
+                { case: { $eq: ["$status", "rejected"] }, then: 2 },
+              ],
+              default: 1,
+            },
+          },
+        },
+      },
+      {
+        $sort: {
+          _dedupIsActiveRank: -1,
+          _dedupStatusRank: -1,
+          updatedAt: -1,
+          createdAt: -1,
+          _id: -1,
+        },
+      },
+      {
+        $group: {
+          _id: {
+            affiliate_id: "$affiliate_id",
+            campaign_id: "$campaign_id",
+          },
+          doc: { $first: "$$ROOT" },
+        },
+      },
+      {
+        $replaceRoot: { newRoot: "$doc" },
+      },
+      {
+        $project: {
+          _dedupIsActiveRank: 0,
+          _dedupStatusRank: 0,
+        },
+      },
     ];
 
     let totalResult = await db
