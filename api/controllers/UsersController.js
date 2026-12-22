@@ -568,11 +568,21 @@ function attachWhiteLabelDetails(get_user, tenant) {
   if (!get_user.billing_email && tenant.billing_email) {
     get_user.billing_email = tenant.billing_email;
   }
-  if (!get_user.company_url && tenant.company_website) {
-    get_user.company_url = tenant.company_website;
+  const resolvedWebsite =
+    get_user.website ||
+    get_user.company_website ||
+    get_user.company_url ||
+    tenant.company_website ||
+    tenant.website ||
+    "";
+  if (!get_user.website && resolvedWebsite) {
+    get_user.website = resolvedWebsite;
   }
-  if (!get_user.company_website && tenant.company_website) {
-    get_user.company_website = tenant.company_website;
+  if (!get_user.company_url && resolvedWebsite) {
+    get_user.company_url = resolvedWebsite;
+  }
+  if (!get_user.company_website && resolvedWebsite) {
+    get_user.company_website = resolvedWebsite;
   }
   if (!get_user.industry && tenant.industry) {
     get_user.industry = tenant.industry;
@@ -607,7 +617,8 @@ function attachWhiteLabelDetails(get_user, tenant) {
     billing_email: tenant.billing_email || "",
     phone: tenant.phone || resolvedPhone || null,
     mobileNo: tenant.mobileNo || resolvedPhone || null,
-    company_website: tenant.company_website || "",
+    company_website: tenant.company_website || tenant.website || resolvedWebsite || "",
+    website: tenant.website || tenant.company_website || resolvedWebsite || "",
     industry: tenant.industry || "",
     whitelabel_type: tenant.whitelabel_type || "merchant",
     subdomain: tenant.subdomain || "",
@@ -4433,6 +4444,12 @@ module.exports = {
         }
       } else if (req.body.password === "" || req.body.password === null) {
         delete req.body.password;
+      }
+
+      if (req.body.website !== undefined && req.body.company_url === undefined) {
+        req.body.company_url = req.body.website;
+      } else if (req.body.company_url !== undefined && req.body.website === undefined) {
+        req.body.website = req.body.company_url;
       }
 
       let update_user = await Users.updateOne({ id: id }, { ...req.body });

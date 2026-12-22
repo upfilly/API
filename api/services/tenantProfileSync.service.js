@@ -120,10 +120,14 @@ function mapTenantPayloadToUserUpdate(updatePayload) {
     userUpdate.mobileNo = updatePayload.phone;
   }
 
-  if (updatePayload.website !== undefined) {
-    userUpdate.website = updatePayload.website;
-  } else if (updatePayload.company_website !== undefined) {
-    userUpdate.website = updatePayload.company_website;
+  const hasWebsite = updatePayload.website !== undefined;
+  const hasCompanyWebsite = updatePayload.company_website !== undefined;
+  if (hasWebsite || hasCompanyWebsite) {
+    const webStr = updatePayload.website ? String(updatePayload.website).trim() : '';
+    const compWebStr = updatePayload.company_website ? String(updatePayload.company_website).trim() : '';
+    const resolvedWeb = webStr || compWebStr || '';
+    userUpdate.website = resolvedWeb;
+    userUpdate.company_url = resolvedWeb;
   }
 
   for (const key of SHARED_PROFILE_KEYS) {
@@ -228,10 +232,14 @@ async function syncOwnerProfileToMaster({ tenant, updatedUser, previousEmail, re
       }
     }
   }
-  if (body.website !== undefined || body.company_website !== undefined) {
-    const web = updatedUser.website !== undefined ? updatedUser.website : (body.website || body.company_website || '');
+  if (body.website !== undefined || body.company_website !== undefined || body.company_url !== undefined) {
+    const web =
+      updatedUser.website !== undefined
+        ? updatedUser.website
+        : (body.website || body.company_website || body.company_url || '');
     tenantUpdate.website = web;
     tenantUpdate.company_website = web;
+    tenantUpdate.company_url = web;
   }
 
   for (const key of SHARED_PROFILE_KEYS) {

@@ -586,10 +586,14 @@ module.exports = {
       if (req.body.vat_tax_id !== undefined) updatePayload.vat_tax_id = req.body.vat_tax_id;
       if (req.body.registered_address !== undefined) updatePayload.registered_address = req.body.registered_address;
       if (req.body.billing_email !== undefined) updatePayload.billing_email = req.body.billing_email;
-      if (req.body.company_website !== undefined) updatePayload.company_website = req.body.company_website;
-      if (req.body.website !== undefined) {
-        updatePayload.website = req.body.website;
-        if (!updatePayload.company_website) updatePayload.company_website = req.body.website;
+      const hasCompanyWebsite = req.body.company_website !== undefined;
+      const hasWebsite = req.body.website !== undefined;
+      if (hasCompanyWebsite || hasWebsite) {
+        const compWebStr = hasCompanyWebsite && req.body.company_website ? String(req.body.company_website).trim() : '';
+        const webStr = hasWebsite && req.body.website ? String(req.body.website).trim() : '';
+        const resolvedWebsite = webStr || compWebStr || '';
+        updatePayload.company_website = resolvedWebsite;
+        updatePayload.website = resolvedWebsite;
       }
       if (req.body.industry !== undefined) updatePayload.industry = req.body.industry;
       if (req.body.job_title !== undefined) updatePayload.job_title = req.body.job_title;

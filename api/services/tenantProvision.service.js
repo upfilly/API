@@ -149,7 +149,8 @@ module.exports = {
           company_registration_number: tenant.company_registration_number || '',
           taxId: tenant.vat_tax_id || '',
           billing_email: tenant.billing_email || adminEmail,
-          company_url: tenant.company_website || '',
+          website: tenant.company_website || tenant.website || '',
+          company_url: tenant.company_website || tenant.website || '',
           industry: tenant.industry || '',
           tracking_hostname: tenant.tracking_domain || '',
           white_label_address: regAddr,
@@ -177,18 +178,27 @@ module.exports = {
         logInfo(`tenantProvision: Created initial brand admin for '${adminEmail}' in '${dbName}'`);
       } else if (existingUser && options.syncPassword) {
         const { hashedPassword, hasExplicitPassword } = resolveProvisionedPassword(options, tenant);
+        const tenantWebsite = tenant.company_website || tenant.website || '';
+        const existingUserUpdates = {};
         if (hasExplicitPassword) {
+          existingUserUpdates.password = hashedPassword;
+          existingUserUpdates.encryptedPassword = hashedPassword;
+        }
+        if (tenantWebsite && !existingUser.website) {
+          existingUserUpdates.website = tenantWebsite;
+        }
+        if (tenantWebsite && !existingUser.company_url) {
+          existingUserUpdates.company_url = tenantWebsite;
+        }
+        if (Object.keys(existingUserUpdates).length > 0) {
+          existingUserUpdates.updatedAt = new Date();
           await tenantDb.collection('users').updateOne(
             { _id: existingUser._id },
-            {
-              $set: {
-                password: hashedPassword,
-                encryptedPassword: hashedPassword,
-                updatedAt: new Date()
-              }
-            }
+            { $set: existingUserUpdates }
           );
-          logInfo(`tenantProvision: Synced onboarding password for '${adminEmail}' in '${dbName}'`);
+          if (hasExplicitPassword) {
+            logInfo(`tenantProvision: Synced onboarding password for '${adminEmail}' in '${dbName}'`);
+          }
         }
       }
 
