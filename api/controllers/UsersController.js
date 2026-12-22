@@ -171,6 +171,11 @@ async function runAdminSignin(req, res, activeTenant) {
   delete user.isVerified;
   delete user.status;
 
+  if (activeTenant || user.sub_domain) {
+    const masterTenant = await fetchMasterTenantForUser(activeTenant, user);
+    attachWhiteLabelDetails(user, masterTenant);
+  }
+
   return response.success(
     user,
     constants.user.SUCCESSFULLY_LOGGEDIN,
@@ -5172,6 +5177,11 @@ module.exports = {
         if (get_permission) {
           update_user.permission_detail = get_permission;
         }
+      }
+
+      if (req.tenant || update_user.sub_domain) {
+        const masterTenant = await fetchMasterTenantForUser(req.tenant || null, update_user);
+        attachWhiteLabelDetails(update_user, masterTenant);
       }
 
       return response.success(

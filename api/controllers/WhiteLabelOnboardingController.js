@@ -303,6 +303,7 @@ module.exports = {
         registered_address,
         billing_email,
         company_website,
+        website,
         industry
       } = req.body;
 
@@ -318,7 +319,8 @@ module.exports = {
         return res.status(400).json({ success: false, code: 400, message: 'Registered address requires line1, city, postal_code, and country_code (ISO-3166).' });
       }
 
-      if (!company_website) {
+      const resolvedWebsite = String(company_website || website || '').trim();
+      if (!resolvedWebsite) {
         return res.status(400).json({ success: false, code: 400, message: 'Company website is required.' });
       }
 
@@ -358,7 +360,8 @@ module.exports = {
           country_code: registered_address.country_code.toUpperCase().trim()
         },
         billing_email: resolvedBillingEmail,
-        company_website: company_website.trim(),
+        company_website: resolvedWebsite,
+        website: resolvedWebsite,
         industry: industry.trim(),
         onboarding_step: 'step_c',
         onboarding_progress: progress,
@@ -780,7 +783,8 @@ module.exports = {
             vat_tax_id: tenant.vat_tax_id || (existingMasterUser ? existingMasterUser.taxId : ''),
             registered_address: tenant.registered_address || (existingMasterUser ? existingMasterUser.white_label_address : null),
             billing_email: tenant.billing_email || (existingMasterUser ? (existingMasterUser.billing_email || existingMasterUser.email) : tenant.admin_email),
-            company_website: tenant.company_website || (existingMasterUser ? existingMasterUser.company_url : ''),
+            company_website: tenant.company_website || tenant.website || (existingMasterUser ? existingMasterUser.company_url : ''),
+            website: tenant.website || tenant.company_website || (existingMasterUser ? (existingMasterUser.website || existingMasterUser.company_url) : ''),
             industry: tenant.industry || (existingMasterUser ? existingMasterUser.industry : ''),
             subdomain: (tenant.subdomain && !tenant.subdomain.startsWith('draft-')) ? tenant.subdomain : '',
             tracking_domain: tenant.tracking_domain,

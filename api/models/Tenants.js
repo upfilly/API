@@ -93,6 +93,10 @@ module.exports = {
       type: 'string',
       allowNull: true
     },
+    website: {
+      type: 'string',
+      allowNull: true
+    },
     industry: {
       type: 'string',
       allowNull: true
