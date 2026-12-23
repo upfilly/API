@@ -330,4 +330,390 @@ module.exports = {
       return sendErrorResponse(res, 500, 'SHOPIFY_DISCONNECT_ERROR', 'Failed to disconnect Shopify store.');
     }
   },
+
+  /**
+   * Sync Shopify products (with variants, pricing, images) for authenticated tenant
+   * POST /api/shopify/sync/products | POST /api/whitelabel/shopify/sync/products
+   */
+  syncProducts: async function (req, res) {
+    try {
+      const masterDb = await resolveMasterDb(req);
+      const body = req.body && typeof req.body === 'object' ? req.body : {};
+      const requestedTenantId = body.tenant_id || (req.query && req.query.tenant_id) || null;
+      const tenant = await resolveAuthorizedTenant(req, masterDb, requestedTenantId);
+
+      const data = await ShopifyService.syncProducts({
+        tenant,
+        masterDb,
+        httpClient: req._httpClient || undefined,
+        limit: body.limit || (req.query && req.query.limit),
+        maxPages: body.max_pages || (req.query && req.query.max_pages),
+      });
+
+      return res.status(200).json({
+        success: true,
+        code: 200,
+        message: 'Shopify products synchronized successfully.',
+        data,
+      });
+    } catch (err) {
+      if (err instanceof ShopifyService.ShopifyIntegrationError) {
+        return sendErrorResponse(res, err.statusCode, err.code, err.message, err.details);
+      }
+      if (typeof sails !== 'undefined' && sails.log) {
+        sails.log.error('WhiteLabelShopifyController.syncProducts error:', err.message);
+      }
+      return sendErrorResponse(res, 500, 'SHOPIFY_SYNC_PRODUCTS_ERROR', 'Failed to synchronize Shopify products.');
+    }
+  },
+
+  /**
+   * Sync Shopify orders for authenticated tenant
+   * POST /api/shopify/sync/orders | POST /api/whitelabel/shopify/sync/orders
+   */
+  syncOrders: async function (req, res) {
+    try {
+      const masterDb = await resolveMasterDb(req);
+      const body = req.body && typeof req.body === 'object' ? req.body : {};
+      const requestedTenantId = body.tenant_id || (req.query && req.query.tenant_id) || null;
+      const tenant = await resolveAuthorizedTenant(req, masterDb, requestedTenantId);
+
+      const data = await ShopifyService.syncOrders({
+        tenant,
+        masterDb,
+        httpClient: req._httpClient || undefined,
+        status: body.status || (req.query && req.query.status) || 'any',
+        limit: body.limit || (req.query && req.query.limit),
+        maxPages: body.max_pages || (req.query && req.query.max_pages),
+      });
+
+      return res.status(200).json({
+        success: true,
+        code: 200,
+        message: 'Shopify orders synchronized successfully.',
+        data,
+      });
+    } catch (err) {
+      if (err instanceof ShopifyService.ShopifyIntegrationError) {
+        return sendErrorResponse(res, err.statusCode, err.code, err.message, err.details);
+      }
+      if (typeof sails !== 'undefined' && sails.log) {
+        sails.log.error('WhiteLabelShopifyController.syncOrders error:', err.message);
+      }
+      return sendErrorResponse(res, 500, 'SHOPIFY_SYNC_ORDERS_ERROR', 'Failed to synchronize Shopify orders.');
+    }
+  },
+
+  /**
+   * List synchronized Shopify products scoped strictly to authenticated tenant
+   * GET /api/shopify/products | GET /api/whitelabel/shopify/products
+   */
+  listProducts: async function (req, res) {
+    try {
+      const masterDb = await resolveMasterDb(req);
+      const requestedTenantId = (req.query && req.query.tenant_id) || null;
+      const tenant = await resolveAuthorizedTenant(req, masterDb, requestedTenantId);
+
+      const data = await ShopifyService.listSyncedProducts({
+        tenant,
+        masterDb,
+        page: req.query && req.query.page,
+        count: req.query && req.query.count,
+        search: req.query && req.query.search,
+      });
+
+      return res.status(200).json({
+        success: true,
+        code: 200,
+        message: 'Synced Shopify products fetched successfully.',
+        data,
+      });
+    } catch (err) {
+      if (err instanceof ShopifyService.ShopifyIntegrationError) {
+        return sendErrorResponse(res, err.statusCode, err.code, err.message, err.details);
+      }
+      if (typeof sails !== 'undefined' && sails.log) {
+        sails.log.error('WhiteLabelShopifyController.listProducts error:', err.message);
+      }
+      return sendErrorResponse(res, 500, 'SHOPIFY_LIST_PRODUCTS_ERROR', 'Failed to fetch synced Shopify products.');
+    }
+  },
+
+  /**
+   * List synchronized Shopify orders scoped strictly to authenticated tenant
+   * GET /api/shopify/orders | GET /api/whitelabel/shopify/orders
+   */
+  listOrders: async function (req, res) {
+    try {
+      const masterDb = await resolveMasterDb(req);
+      const requestedTenantId = (req.query && req.query.tenant_id) || null;
+      const tenant = await resolveAuthorizedTenant(req, masterDb, requestedTenantId);
+
+      const data = await ShopifyService.listSyncedOrders({
+        tenant,
+        masterDb,
+        page: req.query && req.query.page,
+        count: req.query && req.query.count,
+        financialStatus: req.query && req.query.financial_status,
+      });
+
+      return res.status(200).json({
+        success: true,
+        code: 200,
+        message: 'Synced Shopify orders fetched successfully.',
+        data,
+      });
+    } catch (err) {
+      if (err instanceof ShopifyService.ShopifyIntegrationError) {
+        return sendErrorResponse(res, err.statusCode, err.code, err.message, err.details);
+      }
+      if (typeof sails !== 'undefined' && sails.log) {
+        sails.log.error('WhiteLabelShopifyController.listOrders error:', err.message);
+      }
+      return sendErrorResponse(res, 500, 'SHOPIFY_LIST_ORDERS_ERROR', 'Failed to fetch synced Shopify orders.');
+    }
+  },
+
+  /**
+   * Register required Shopify webhooks for authenticated tenant's store
+   * POST /api/shopify/webhooks/register | POST /api/whitelabel/shopify/webhooks/register
+   */
+  registerWebhooks: async function (req, res) {
+    try {
+      const masterDb = await resolveMasterDb(req);
+      const body = req.body && typeof req.body === 'object' ? req.body : {};
+      const requestedTenantId = body.tenant_id || (req.query && req.query.tenant_id) || null;
+      const tenant = await resolveAuthorizedTenant(req, masterDb, requestedTenantId);
+
+      const data = await ShopifyService.registerWebhooks({
+        tenant,
+        topics: Array.isArray(body.topics) && body.topics.length > 0 ? body.topics : undefined,
+        webhookAddress: body.webhook_address || undefined,
+        masterDb,
+        httpClient: req._httpClient || undefined,
+      });
+
+      return res.status(200).json({
+        success: true,
+        code: 200,
+        message: 'Shopify webhooks registered successfully.',
+        data,
+      });
+    } catch (err) {
+      if (err instanceof ShopifyService.ShopifyIntegrationError) {
+        return sendErrorResponse(res, err.statusCode, err.code, err.message, err.details);
+      }
+      if (typeof sails !== 'undefined' && sails.log) {
+        sails.log.error('WhiteLabelShopifyController.registerWebhooks error:', err.message);
+      }
+      return sendErrorResponse(res, 500, 'SHOPIFY_WEBHOOK_REGISTER_ERROR', 'Failed to register Shopify webhooks.');
+    }
+  },
+
+  /**
+   * Receive and verify incoming Shopify webhook deliveries (HMAC-SHA256 + idempotency)
+   * POST /api/shopify/webhooks | POST /api/whitelabel/shopify/webhooks
+   */
+  webhook: async function (req, res) {
+    try {
+      const masterDb = await resolveMasterDb(req);
+      const data = await ShopifyService.handleWebhook({
+        headers: req.headers || {},
+        rawBody: req.rawBody !== undefined ? req.rawBody : null,
+        body: req.body || {},
+        masterDb,
+        backgroundDispatcher: req._backgroundDispatcher || undefined,
+      });
+
+      return res.status(200).json({
+        success: true,
+        code: 200,
+        message: data.duplicate ? 'Duplicate Shopify webhook ignored.' : 'Shopify webhook processed.',
+        data,
+      });
+    } catch (err) {
+      if (err instanceof ShopifyService.ShopifyIntegrationError) {
+        return sendErrorResponse(res, err.statusCode, err.code, err.message, err.details);
+      }
+      if (typeof sails !== 'undefined' && sails.log) {
+        sails.log.error('WhiteLabelShopifyController.webhook error:', err.message);
+      }
+      return sendErrorResponse(res, 500, 'SHOPIFY_WEBHOOK_ERROR', 'Failed to process Shopify webhook.');
+    }
+  },
+
+  /**
+   * Unified manual/background Shopify sync endpoint (products, orders, or all)
+   * POST /api/shopify/sync | POST /api/whitelabel/shopify/sync
+   */
+  sync: async function (req, res) {
+    try {
+      const masterDb = await resolveMasterDb(req);
+      const body = req.body && typeof req.body === 'object' ? req.body : {};
+      const requestedTenantId = body.tenant_id || (req.query && req.query.tenant_id) || null;
+      const tenant = await resolveAuthorizedTenant(req, masterDb, requestedTenantId);
+
+      const background = body.background === true || body.background === 'true';
+      const data = await ShopifyService.syncAll({
+        tenant,
+        scope: body.scope || (req.query && req.query.scope) || 'all',
+        background,
+        limit: body.limit || (req.query && req.query.limit),
+        maxPages: body.max_pages || (req.query && req.query.max_pages),
+        masterDb,
+        httpClient: req._httpClient || undefined,
+        backgroundDispatcher: req._backgroundDispatcher || undefined,
+      });
+
+      return res.status(background ? 202 : 200).json({
+        success: true,
+        code: background ? 202 : 200,
+        message: background ? 'Shopify synchronization queued.' : 'Shopify synchronization completed.',
+        data,
+      });
+    } catch (err) {
+      if (err instanceof ShopifyService.ShopifyIntegrationError) {
+        return sendErrorResponse(res, err.statusCode, err.code, err.message, err.details);
+      }
+      if (typeof sails !== 'undefined' && sails.log) {
+        sails.log.error('WhiteLabelShopifyController.sync error:', err.message);
+      }
+      return sendErrorResponse(res, 500, 'SHOPIFY_SYNC_ERROR', 'Failed to synchronize Shopify store.');
+    }
+  },
+
+  /**
+   * Get Shopify sync status & recent sync job history
+   * GET /api/shopify/sync-status | GET /api/whitelabel/shopify/sync-status
+   */
+  syncStatus: async function (req, res) {
+    try {
+      const masterDb = await resolveMasterDb(req);
+      const requestedTenantId = (req.query && req.query.tenant_id) || null;
+      const tenant = await resolveAuthorizedTenant(req, masterDb, requestedTenantId);
+
+      const data = await ShopifyService.getSyncStatus({ tenant, masterDb });
+
+      return res.status(200).json({
+        success: true,
+        code: 200,
+        message: 'Shopify sync status fetched successfully.',
+        data,
+      });
+    } catch (err) {
+      if (err instanceof ShopifyService.ShopifyIntegrationError) {
+        return sendErrorResponse(res, err.statusCode, err.code, err.message, err.details);
+      }
+      if (typeof sails !== 'undefined' && sails.log) {
+        sails.log.error('WhiteLabelShopifyController.syncStatus error:', err.message);
+      }
+      return sendErrorResponse(res, 500, 'SHOPIFY_SYNC_STATUS_ERROR', 'Failed to fetch Shopify sync status.');
+    }
+  },
+
+  /**
+   * Record Shopify storefront or conversion tracking event idempotently
+   * POST /api/shopify/tracking/events | POST /api/whitelabel/shopify/tracking/events
+   */
+  trackEvent: async function (req, res) {
+    try {
+      const masterDb = await resolveMasterDb(req);
+      const body = req.body && typeof req.body === 'object' ? req.body : {};
+      let tenant = null;
+
+      if (req.identity) {
+        const requestedTenantId = body.tenant_id || (req.query && req.query.tenant_id) || null;
+        tenant = await resolveAuthorizedTenant(req, masterDb, requestedTenantId);
+      } else if (req.tenant) {
+        tenant = req.tenant;
+      }
+
+      const data = await ShopifyService.trackStorefrontEvent({
+        tenant,
+        shopDomain: body.shop_domain || body.shop || null,
+        eventType: body.event_type || body.event,
+        eventId: body.event_id || body.idempotency_key || null,
+        payload: body.payload || body,
+        masterDb,
+      });
+
+      return res.status(200).json({
+        success: true,
+        code: 200,
+        message: data.duplicate ? 'Duplicate Shopify tracking event ignored.' : 'Shopify tracking event recorded.',
+        data,
+      });
+    } catch (err) {
+      if (err instanceof ShopifyService.ShopifyIntegrationError) {
+        return sendErrorResponse(res, err.statusCode, err.code, err.message, err.details);
+      }
+      if (typeof sails !== 'undefined' && sails.log) {
+        sails.log.error('WhiteLabelShopifyController.trackEvent error:', err.message);
+      }
+      return sendErrorResponse(res, 500, 'SHOPIFY_TRACKING_ERROR', 'Failed to record Shopify tracking event.');
+    }
+  },
+
+  /**
+   * Get Shopify tracking integration summary for authenticated tenant
+   * GET /api/shopify/tracking/status | GET /api/whitelabel/shopify/tracking/status
+   */
+  trackingStatus: async function (req, res) {
+    try {
+      const masterDb = await resolveMasterDb(req);
+      const requestedTenantId = (req.query && req.query.tenant_id) || null;
+      const tenant = await resolveAuthorizedTenant(req, masterDb, requestedTenantId);
+
+      const data = await ShopifyService.getTrackingSummary({ tenant, masterDb });
+
+      return res.status(200).json({
+        success: true,
+        code: 200,
+        message: 'Shopify tracking status fetched successfully.',
+        data,
+      });
+    } catch (err) {
+      if (err instanceof ShopifyService.ShopifyIntegrationError) {
+        return sendErrorResponse(res, err.statusCode, err.code, err.message, err.details);
+      }
+      if (typeof sails !== 'undefined' && sails.log) {
+        sails.log.error('WhiteLabelShopifyController.trackingStatus error:', err.message);
+      }
+      return sendErrorResponse(res, 500, 'SHOPIFY_TRACKING_STATUS_ERROR', 'Failed to fetch Shopify tracking status.');
+    }
+  },
+
+  /**
+   * Update Shopify tracking settings for authenticated tenant
+   * PUT /api/shopify/tracking/settings | PUT /api/whitelabel/shopify/tracking/settings
+   */
+  updateTrackingSettings: async function (req, res) {
+    try {
+      const masterDb = await resolveMasterDb(req);
+      const body = req.body && typeof req.body === 'object' ? req.body : {};
+      const requestedTenantId = body.tenant_id || (req.query && req.query.tenant_id) || null;
+      const tenant = await resolveAuthorizedTenant(req, masterDb, requestedTenantId);
+
+      const data = await ShopifyService.updateTrackingSettings({
+        tenant,
+        trackingEnabled: body.tracking_enabled !== undefined ? body.tracking_enabled : body.enabled,
+        masterDb,
+      });
+
+      return res.status(200).json({
+        success: true,
+        code: 200,
+        message: 'Shopify tracking settings updated successfully.',
+        data,
+      });
+    } catch (err) {
+      if (err instanceof ShopifyService.ShopifyIntegrationError) {
+        return sendErrorResponse(res, err.statusCode, err.code, err.message, err.details);
+      }
+      if (typeof sails !== 'undefined' && sails.log) {
+        sails.log.error('WhiteLabelShopifyController.updateTrackingSettings error:', err.message);
+      }
+      return sendErrorResponse(res, 500, 'SHOPIFY_TRACKING_SETTINGS_ERROR', 'Failed to update Shopify tracking settings.');
+    }
+  },
 };

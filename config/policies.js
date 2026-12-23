@@ -30,6 +30,8 @@ module.exports.policies = {
 
   WhiteLabelShopifyController: {
     callback: true,
+    webhook: true,
+    trackEvent: true,
   },
 
 

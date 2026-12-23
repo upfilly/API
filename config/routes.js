@@ -76,12 +76,47 @@ module.exports.routes = {
   "post /platform/domain/verify-cname": "WhiteLabelOnboardingController.verifyTrackingDomainCname",
 
   /**
-   * White-Label Shopify OAuth Connection Endpoints
+   * White-Label Shopify OAuth Connection, Sync, Tracking & Webhook Endpoints
    */
   "post /api/whitelabel/shopify/connect": "WhiteLabelShopifyController.connect",
   "get /api/whitelabel/shopify/callback": "WhiteLabelShopifyController.callback",
   "get /api/whitelabel/shopify/status": "WhiteLabelShopifyController.status",
   "delete /api/whitelabel/shopify/disconnect": "WhiteLabelShopifyController.disconnect",
+  "post /api/whitelabel/shopify/sync": "WhiteLabelShopifyController.sync",
+  "get /api/whitelabel/shopify/sync-status": "WhiteLabelShopifyController.syncStatus",
+  "post /api/whitelabel/shopify/sync/products": "WhiteLabelShopifyController.syncProducts",
+  "post /api/whitelabel/shopify/sync/orders": "WhiteLabelShopifyController.syncOrders",
+  "get /api/whitelabel/shopify/products": "WhiteLabelShopifyController.listProducts",
+  "get /api/whitelabel/shopify/orders": "WhiteLabelShopifyController.listOrders",
+  "post /api/whitelabel/shopify/tracking/events": "WhiteLabelShopifyController.trackEvent",
+  "get /api/whitelabel/shopify/tracking/status": "WhiteLabelShopifyController.trackingStatus",
+  "put /api/whitelabel/shopify/tracking/settings": "WhiteLabelShopifyController.updateTrackingSettings",
+  "post /api/whitelabel/shopify/webhooks/register": "WhiteLabelShopifyController.registerWebhooks",
+  "post /api/whitelabel/shopify/webhooks": "WhiteLabelShopifyController.webhook",
+
+  "post /api/shopify/connect": "WhiteLabelShopifyController.connect",
+  "get /api/shopify/callback": "WhiteLabelShopifyController.callback",
+  "get /api/shopify/status": "WhiteLabelShopifyController.status",
+  "delete /api/shopify/disconnect": "WhiteLabelShopifyController.disconnect",
+  "post /api/shopify/sync": "WhiteLabelShopifyController.sync",
+  "get /api/shopify/sync-status": "WhiteLabelShopifyController.syncStatus",
+  "post /api/shopify/sync/products": "WhiteLabelShopifyController.syncProducts",
+  "post /api/shopify/sync/orders": "WhiteLabelShopifyController.syncOrders",
+  "get /api/shopify/products": "WhiteLabelShopifyController.listProducts",
+  "get /api/shopify/orders": "WhiteLabelShopifyController.listOrders",
+  "post /api/shopify/tracking/events": "WhiteLabelShopifyController.trackEvent",
+  "get /api/shopify/tracking/status": "WhiteLabelShopifyController.trackingStatus",
+  "put /api/shopify/tracking/settings": "WhiteLabelShopifyController.updateTrackingSettings",
+  "post /api/shopify/webhooks/register": "WhiteLabelShopifyController.registerWebhooks",
+  "post /api/shopify/webhooks": "WhiteLabelShopifyController.webhook",
+
+  /**
+   * Super Admin Shopify Monitoring Endpoints
+   */
+  "get /admin/whitelabel/shopify/integrations": "WhiteLabelAdminController.listShopifyIntegrations",
+  "get /admin/whitelabel/shopify/integrations/:tenantId": "WhiteLabelAdminController.getShopifyIntegrationDetails",
+  "get /api/admin/shopify/integrations": "WhiteLabelAdminController.listShopifyIntegrations",
+  "get /api/admin/shopify/integrations/:tenantId": "WhiteLabelAdminController.getShopifyIntegrationDetails",
 
   /**
    * @Onboarding

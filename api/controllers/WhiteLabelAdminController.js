@@ -14,6 +14,7 @@ const multiTenant = require('../utils/multiTenant');
 const tenantProvision = require('../services/tenantProvision.service');
 const tenantHost = require('../services/tenantHost.service');
 const tenantProfileSync = require('../services/tenantProfileSync.service');
+const ShopifyService = require('../services/ShopifyService');
 const response = require('../services/Response');
 const Emails = require('../Emails/index');
 
@@ -1585,6 +1586,105 @@ module.exports = {
       });
     } catch (err) {
       return res.status(500).json({ success: false, code: 500, message: err.message });
+    }
+  },
+
+  /**
+   * 7. Super Admin Shopify Monitoring: List tenant Shopify integrations
+   * GET /admin/whitelabel/shopify/integrations | GET /api/admin/shopify/integrations
+   */
+  listShopifyIntegrations: async function (req, res) {
+    try {
+      const role = String((req.identity && req.identity.role) || '').toLowerCase().trim();
+      if (!req.identity || req.tenant || !['admin', 'super_admin'].includes(role)) {
+        return res.status(403).json({
+          success: false,
+          code: 403,
+          error_code: 'SUPER_ADMIN_FORBIDDEN',
+          message: 'Only authorized Super Admin users can view cross-tenant Shopify integrations.',
+        });
+      }
+
+      const masterDb = req._masterDb || (await multiTenant.getMasterDb());
+      const data = await ShopifyService.listAdminIntegrations({
+        masterDb,
+        page: req.query && req.query.page,
+        limit: req.query && req.query.limit,
+        search: req.query && req.query.search,
+        connectionStatus: req.query && req.query.connection_status,
+        syncStatus: req.query && req.query.sync_status,
+      });
+
+      return res.status(200).json({
+        success: true,
+        code: 200,
+        message: 'Shopify integrations monitoring data fetched successfully.',
+        data,
+      });
+    } catch (err) {
+      if (err instanceof ShopifyService.ShopifyIntegrationError) {
+        return res.status(err.statusCode).json({
+          success: false,
+          code: err.statusCode,
+          error_code: err.code,
+          message: err.message,
+        });
+      }
+      if (typeof sails !== 'undefined' && sails.log) {
+        sails.log.error('WhiteLabelAdminController.listShopifyIntegrations:', err.message);
+      }
+      return res.status(500).json({ success: false, code: 500, message: 'Failed to fetch Shopify integrations.' });
+    }
+  },
+
+  /**
+   * 8. Super Admin Shopify Monitoring: Inspect detailed tenant Shopify health
+   * GET /admin/whitelabel/shopify/integrations/:tenantId | GET /api/admin/shopify/integrations/:tenantId
+   */
+  getShopifyIntegrationDetails: async function (req, res) {
+    try {
+      const role = String((req.identity && req.identity.role) || '').toLowerCase().trim();
+      if (!req.identity || req.tenant || !['admin', 'super_admin'].includes(role)) {
+        return res.status(403).json({
+          success: false,
+          code: 403,
+          error_code: 'SUPER_ADMIN_FORBIDDEN',
+          message: 'Only authorized Super Admin users can inspect tenant Shopify integration details.',
+        });
+      }
+
+      const tenantId = req.params && (req.params.tenantId || req.params.id);
+      if (!tenantId) {
+        return res.status(400).json({
+          success: false,
+          code: 400,
+          error_code: 'TENANT_ID_REQUIRED',
+          message: 'Tenant ID is required.',
+        });
+      }
+
+      const masterDb = req._masterDb || (await multiTenant.getMasterDb());
+      const data = await ShopifyService.getAdminIntegrationDetails({ tenantId, masterDb });
+
+      return res.status(200).json({
+        success: true,
+        code: 200,
+        message: 'Tenant Shopify integration details fetched successfully.',
+        data,
+      });
+    } catch (err) {
+      if (err instanceof ShopifyService.ShopifyIntegrationError) {
+        return res.status(err.statusCode).json({
+          success: false,
+          code: err.statusCode,
+          error_code: err.code,
+          message: err.message,
+        });
+      }
+      if (typeof sails !== 'undefined' && sails.log) {
+        sails.log.error('WhiteLabelAdminController.getShopifyIntegrationDetails:', err.message);
+      }
+      return res.status(500).json({ success: false, code: 500, message: 'Failed to fetch tenant Shopify integration details.' });
     }
   }
 };

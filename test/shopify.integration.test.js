@@ -21,6 +21,7 @@ process.env.SHOPIFY_TOKEN_ENCRYPTION_KEY = 'test_token_encryption_secret_key_for
 
 const ShopifyService = require('../api/services/ShopifyService');
 const WhiteLabelShopifyController = require('../api/controllers/WhiteLabelShopifyController');
+const WhiteLabelAdminController = require('../api/controllers/WhiteLabelAdminController');
 const policiesConfig = require('../config/policies');
 const routesConfig = require('../config/routes');
 const isAuthorizedPolicy = require('../api/policies/isAuthorized');
@@ -40,8 +41,16 @@ function createInMemoryMasterDb() {
         if ('$ne' in v) {
           if (String(actual) === String(v.$ne) || actual === v.$ne) return false;
         }
+        if ('$in' in v && Array.isArray(v.$in)) {
+          if (!v.$in.includes(actual)) return false;
+        }
         if ('$gt' in v) {
           if (!(actual && new Date(actual).getTime() > new Date(v.$gt).getTime())) return false;
+        }
+        if ('$regex' in v) {
+          const flags = v.$options || '';
+          const re = new RegExp(v.$regex, flags);
+          if (!re.test(String(actual || ''))) return false;
         }
       } else {
         if (k === '_id' && actual && v) {
@@ -66,6 +75,17 @@ function createInMemoryMasterDb() {
         async findOne(filter) {
           return rows.find((doc) => matchesFilter(doc, filter)) || null;
         },
+        async countDocuments(filter) {
+          return rows.filter((doc) => matchesFilter(doc, filter)).length;
+        },
+        find(filter) {
+          const matched = rows.filter((doc) => matchesFilter(doc, filter));
+          return {
+            async toArray() {
+              return matched.map((doc) => ({ ...doc }));
+            },
+          };
+        },
         async insertOne(doc) {
           if (name === 'whitelabel_shopify_stores' && doc.connection_status === 'connected' && !doc.isDeleted) {
             const dupShop = rows.find(
@@ -80,6 +100,24 @@ function createInMemoryMasterDb() {
               throw dupErr;
             }
           }
+          if (name === 'whitelabel_shopify_webhook_events') {
+            const dupEvt = rows.find((r) => r.webhook_id === doc.webhook_id);
+            if (dupEvt) {
+              const dupErr = new Error('E11000 duplicate key error');
+              dupErr.code = 11000;
+              throw dupErr;
+            }
+          }
+          if (name === 'whitelabel_shopify_tracking_events') {
+            const dupTrack = rows.find(
+              (r) => r.tenant_id === doc.tenant_id && r.idempotency_key === doc.idempotency_key
+            );
+            if (dupTrack) {
+              const dupErr = new Error('E11000 duplicate key error');
+              dupErr.code = 11000;
+              throw dupErr;
+            }
+          }
           const _id = doc._id || new ObjectId();
           const stored = { ...doc, _id };
           rows.push(stored);
@@ -88,9 +126,14 @@ function createInMemoryMasterDb() {
         async updateOne(filter, update, opts = {}) {
           const idx = rows.findIndex((doc) => matchesFilter(doc, filter));
           if (idx === -1) {
-            if (opts.upsert && update.$set) {
+            if (opts.upsert && (update.$set || update.$setOnInsert)) {
               const _id = new ObjectId();
-              rows.push({ _id, ...filter, ...update.$set });
+              rows.push({
+                _id,
+                ...filter,
+                ...(update.$setOnInsert || {}),
+                ...(update.$set || {}),
+              });
               return { matchedCount: 0, modifiedCount: 0, upsertedCount: 1 };
             }
             return { matchedCount: 0, modifiedCount: 0 };
@@ -191,6 +234,30 @@ async function runTests() {
       }
     );
     return masterDb;
+  }
+
+  function createMockShopifyHttp({ access_token, shopId, domain = 'mock-store.myshopify.com', scope = 'read_products,read_orders' }) {
+    return {
+      async post() {
+        return { data: { access_token, scope } };
+      },
+      async get() {
+        return {
+          data: {
+            shop: {
+              id: Number(shopId) || 123456,
+              name: 'Mock Shopify Store',
+              email: 'merchant@mock-store.com',
+              domain,
+              currency: 'USD',
+              country_code: 'US',
+              plan_name: 'basic',
+            },
+          },
+          headers: {},
+        };
+      },
+    };
   }
 
   test('Routes & Policies enforce auth on connect/status/disconnect and public callback', async () => {
@@ -638,6 +705,636 @@ async function runTests() {
     });
     assert.strictEqual(validAtSignup.status, 'pending_authorization');
     assert(validAtSignup.authorization_url.startsWith('https://signup-store.myshopify.com/admin/oauth/authorize?'));
+  });
+
+  test('Standard /api/shopify/* route aliases and webhook policy match whitelabel routes', async () => {
+    assert.strictEqual(policiesConfig.policies.WhiteLabelShopifyController.callback, true);
+    assert.strictEqual(policiesConfig.policies.WhiteLabelShopifyController.webhook, true);
+    assert.strictEqual(routesConfig.routes['post /api/shopify/connect'], 'WhiteLabelShopifyController.connect');
+    assert.strictEqual(routesConfig.routes['get /api/shopify/callback'], 'WhiteLabelShopifyController.callback');
+    assert.strictEqual(routesConfig.routes['get /api/shopify/status'], 'WhiteLabelShopifyController.status');
+    assert.strictEqual(routesConfig.routes['delete /api/shopify/disconnect'], 'WhiteLabelShopifyController.disconnect');
+    assert.strictEqual(routesConfig.routes['post /api/shopify/webhooks'], 'WhiteLabelShopifyController.webhook');
+    assert.strictEqual(routesConfig.routes['post /api/shopify/sync/products'], 'WhiteLabelShopifyController.syncProducts');
+    assert.strictEqual(routesConfig.routes['post /api/shopify/sync/orders'], 'WhiteLabelShopifyController.syncOrders');
+  });
+
+  test('Admin API sync handles pagination, 429 retry, idempotent upserts, and tenant isolation', async () => {
+    const masterDb = seedBaseDb();
+    const tenantA = masterDb.collections.tenants[0];
+    const tenantB = masterDb.collections.tenants[1];
+
+    // Connect Tenant A store
+    const initA = await ShopifyService.initiateConnection({
+      tenant: tenantA,
+      userId: 'user_a',
+      shopDomain: 'store-sync-a.myshopify.com',
+      masterDb,
+    });
+    const stateA = new URL(initA.authorization_url).searchParams.get('state');
+    await ShopifyService.handleOAuthCallback({
+      query: signShopifyQuery(
+        { code: 'code_sync_a', shop: 'store-sync-a.myshopify.com', state: stateA },
+        process.env.SHOPIFY_API_SECRET
+      ),
+      masterDb,
+      httpClient: createMockShopifyHttp({ access_token: 'shpat_sync_token_a', shopId: '991100' }),
+    });
+
+    let productCalls = 0;
+    let retriedOnce = false;
+    const paginatedHttp = {
+      async get(url) {
+        if (url.includes('/products.json')) {
+          productCalls += 1;
+          if (!url.includes('page_info=')) {
+            return {
+              data: {
+                products: [
+                  {
+                    id: 101,
+                    title: 'Canvas Tote',
+                    handle: 'canvas-tote',
+                    status: 'active',
+                    variants: [{ id: 1001, title: 'Default', price: '29.00', sku: 'TOTE-1' }],
+                    images: [{ id: 2001, src: 'https://cdn.shopify.com/tote.png' }],
+                  },
+                ],
+              },
+              headers: {
+                'x-shopify-shop-api-call-limit': '10/40',
+                link: '<https://store-sync-a.myshopify.com/admin/api/2025-01/products.json?limit=50&page_info=page2tok>; rel="next"',
+              },
+            };
+          }
+          if (!retriedOnce) {
+            retriedOnce = true;
+            const e = new Error('Too Many Requests');
+            e.response = { status: 429, headers: { 'retry-after': '0.01' } };
+            throw e;
+          }
+          return {
+            data: {
+              products: [
+                {
+                  id: 102,
+                  title: 'Travel Bottle',
+                  handle: 'travel-bottle',
+                  status: 'active',
+                  variants: [{ id: 1002, title: 'Blue', price: '19.50', sku: 'BTL-2' }],
+                },
+              ],
+            },
+            headers: { 'x-shopify-shop-api-call-limit': '11/40' },
+          };
+        }
+        if (url.includes('/orders.json')) {
+          return {
+            data: {
+              orders: [
+                {
+                  id: 5001,
+                  order_number: 1001,
+                  name: '#1001',
+                  currency: 'USD',
+                  total_price: '48.50',
+                  financial_status: 'paid',
+                  line_items: [{ id: 701, product_id: 101, quantity: 1, price: '29.00', title: 'Canvas Tote' }],
+                },
+              ],
+            },
+            headers: {},
+          };
+        }
+        throw new Error(`Unexpected URL: ${url}`);
+      },
+    };
+
+    const syncProdRes = await ShopifyService.syncProducts({
+      tenant: tenantA,
+      masterDb,
+      httpClient: paginatedHttp,
+      retryBaseDelayMs: 5,
+    });
+    assert.strictEqual(syncProdRes.synced_count, 2);
+    assert.strictEqual(syncProdRes.pages_fetched, 2);
+    assert.strictEqual(retriedOnce, true);
+
+    // Re-sync should upsert without creating duplicate records
+    await ShopifyService.syncProducts({
+      tenant: tenantA,
+      masterDb,
+      httpClient: paginatedHttp,
+      retryBaseDelayMs: 5,
+    });
+    assert.strictEqual(masterDb.collections.whitelabel_shopify_products.length, 2);
+
+    const syncOrderRes = await ShopifyService.syncOrders({
+      tenant: tenantA,
+      masterDb,
+      httpClient: paginatedHttp,
+    });
+    assert.strictEqual(syncOrderRes.synced_count, 1);
+
+    // Tenant A can list its synced products/orders; Tenant B sees zero records
+    const prodListA = await ShopifyService.listSyncedProducts({ tenant: tenantA, masterDb });
+    const prodListB = await ShopifyService.listSyncedProducts({ tenant: tenantB, masterDb });
+    const orderListB = await ShopifyService.listSyncedOrders({ tenant: tenantB, masterDb });
+    assert.strictEqual(prodListA.total, 2);
+    assert.strictEqual(prodListB.total, 0);
+    assert.strictEqual(orderListB.total, 0);
+  });
+
+  test('Webhook HMAC validation, duplicate idempotency, background queue, and app/uninstalled cleanup', async () => {
+    const masterDb = seedBaseDb();
+    const tenantA = masterDb.collections.tenants[0];
+    const shopDomain = 'webhook-store.myshopify.com';
+
+    const init = await ShopifyService.initiateConnection({
+      tenant: tenantA,
+      userId: 'user_a',
+      shopDomain,
+      masterDb,
+    });
+    const state = new URL(init.authorization_url).searchParams.get('state');
+    await ShopifyService.handleOAuthCallback({
+      query: signShopifyQuery(
+        { code: 'code_wh', shop: shopDomain, state },
+        process.env.SHOPIFY_API_SECRET
+      ),
+      masterDb,
+      httpClient: createMockShopifyHttp({ access_token: 'shpat_webhook_secret', shopId: '882200' }),
+    });
+
+    function signWebhookBody(rawStr) {
+      return crypto
+        .createHmac('sha256', process.env.SHOPIFY_API_SECRET)
+        .update(Buffer.from(rawStr, 'utf8'))
+        .digest('base64');
+    }
+
+    // Invalid webhook HMAC rejected
+    const badHmacRes = createMockRes();
+    const productPayload = { id: 901, title: 'Synced via Webhook', variants: [{ id: 1, price: '42.00' }] };
+    const rawProductBody = JSON.stringify(productPayload);
+    await WhiteLabelShopifyController.webhook(
+      {
+        _masterDb: masterDb,
+        headers: {
+          'x-shopify-topic': 'products/create',
+          'x-shopify-shop-domain': shopDomain,
+          'x-shopify-webhook-id': 'wh_evt_bad_1',
+          'x-shopify-hmac-sha256': 'aW52YWxpZF9oYWNrX3NpZ25hdHVyZV90ZXN0',
+        },
+        rawBody: Buffer.from(rawProductBody, 'utf8'),
+        body: productPayload,
+      },
+      badHmacRes.res
+    );
+    assert.strictEqual(badHmacRes.result.statusCode, 401);
+    assert.strictEqual(badHmacRes.result.body.error.error_code, 'INVALID_WEBHOOK_HMAC');
+
+    // Valid webhook queues background processing without blocking response
+    const queuedTasks = [];
+    const validProdRes = createMockRes();
+    await WhiteLabelShopifyController.webhook(
+      {
+        _masterDb: masterDb,
+        _backgroundDispatcher: (fn) => queuedTasks.push(fn()),
+        headers: {
+          'x-shopify-topic': 'products/create',
+          'x-shopify-shop-domain': shopDomain,
+          'x-shopify-webhook-id': 'wh_evt_prod_1',
+          'x-shopify-hmac-sha256': signWebhookBody(rawProductBody),
+        },
+        rawBody: Buffer.from(rawProductBody, 'utf8'),
+        body: productPayload,
+      },
+      validProdRes.res
+    );
+    assert.strictEqual(validProdRes.result.statusCode, 200);
+    assert.strictEqual(validProdRes.result.body.data.queued, true);
+    await Promise.all(queuedTasks);
+    assert.strictEqual(masterDb.collections.whitelabel_shopify_products.length, 1);
+
+    // Duplicate webhook event ignored idempotently
+    const dupRes = createMockRes();
+    await WhiteLabelShopifyController.webhook(
+      {
+        _masterDb: masterDb,
+        headers: {
+          'x-shopify-topic': 'products/create',
+          'x-shopify-shop-domain': shopDomain,
+          'x-shopify-webhook-id': 'wh_evt_prod_1',
+          'x-shopify-hmac-sha256': signWebhookBody(rawProductBody),
+        },
+        rawBody: Buffer.from(rawProductBody, 'utf8'),
+        body: productPayload,
+      },
+      dupRes.res
+    );
+    assert.strictEqual(dupRes.result.statusCode, 200);
+    assert.strictEqual(dupRes.result.body.data.duplicate, true);
+    assert.strictEqual(masterDb.collections.whitelabel_shopify_products.length, 1);
+
+    // app/uninstalled disables connection & invalidates token immediately
+    const uninstallPayload = { id: 882200, domain: shopDomain };
+    const rawUninstallBody = JSON.stringify(uninstallPayload);
+    const uninstallRes = createMockRes();
+    await WhiteLabelShopifyController.webhook(
+      {
+        _masterDb: masterDb,
+        headers: {
+          'x-shopify-topic': 'app/uninstalled',
+          'x-shopify-shop-domain': shopDomain,
+          'x-shopify-webhook-id': 'wh_evt_uninstall_1',
+          'x-shopify-hmac-sha256': signWebhookBody(rawUninstallBody),
+        },
+        rawBody: Buffer.from(rawUninstallBody, 'utf8'),
+        body: uninstallPayload,
+      },
+      uninstallRes.res
+    );
+    assert.strictEqual(uninstallRes.result.statusCode, 200);
+    assert.strictEqual(uninstallRes.result.body.data.uninstalled, true);
+    assert.strictEqual(masterDb.collections.whitelabel_shopify_stores[0].connection_status, 'disconnected');
+    assert.strictEqual(masterDb.collections.whitelabel_shopify_stores[0].encrypted_access_token, null);
+    assert.strictEqual(masterDb.collections.tenants[0].shopify_connected, false);
+    assert.strictEqual(masterDb.collections.tenants[0].shopify_status, 'disconnected');
+
+    // Reconnection after app/uninstalled succeeds cleanly
+    const reconnectInit = await ShopifyService.initiateConnection({
+      tenant: tenantA,
+      userId: 'user_a',
+      shopDomain,
+      masterDb,
+    });
+    assert(reconnectInit.authorization_url.includes(shopDomain));
+
+    // Webhook registration calls Shopify Admin API webhooks.json & handles 422 idempotently
+    const regDb = seedBaseDb();
+    const regInit = await ShopifyService.initiateConnection({
+      tenant: regDb.collections.tenants[0],
+      userId: 'user_a',
+      shopDomain: 'reg-store.myshopify.com',
+      masterDb: regDb,
+    });
+    const regState = new URL(regInit.authorization_url).searchParams.get('state');
+    await ShopifyService.handleOAuthCallback({
+      query: signShopifyQuery(
+        { code: 'code_reg', shop: 'reg-store.myshopify.com', state: regState },
+        process.env.SHOPIFY_API_SECRET
+      ),
+      masterDb: regDb,
+      httpClient: createMockShopifyHttp({ access_token: 'shpat_reg_tok', shopId: '774411' }),
+    });
+
+    const regResult = await ShopifyService.registerWebhooks({
+      tenant: regDb.collections.tenants[0],
+      topics: ['app/uninstalled', 'products/create'],
+      webhookAddress: 'https://api.test-upfilly.local/api/shopify/webhooks',
+      masterDb: regDb,
+      httpClient: {
+        async post(url, payload) {
+          assert(url.includes('/webhooks.json'));
+          if (payload.webhook.topic === 'products/create') {
+            const err = new Error('Unprocessable Entity');
+            err.response = { status: 422 };
+            throw err;
+          }
+          return { data: { webhook: { id: 999111 } }, headers: {} };
+        },
+      },
+    });
+    assert.strictEqual(regResult.registered.length, 1);
+    assert.strictEqual(regResult.skipped.length, 1);
+    assert.strictEqual(regResult.skipped[0].topic, 'products/create');
+  });
+
+  test('Unified sync & sync-status endpoints, rich product fields, and revoked-token reauthorization state', async () => {
+    const masterDb = seedBaseDb();
+    const tenantA = masterDb.collections.tenants[0];
+    const shopDomain = 'sync-all-store.myshopify.com';
+
+    const init = await ShopifyService.initiateConnection({
+      tenant: tenantA,
+      userId: 'user_a',
+      shopDomain,
+      masterDb,
+    });
+    const state = new URL(init.authorization_url).searchParams.get('state');
+    await ShopifyService.handleOAuthCallback({
+      query: signShopifyQuery(
+        { code: 'code_syncall', shop: shopDomain, state },
+        process.env.SHOPIFY_API_SECRET
+      ),
+      masterDb,
+      httpClient: createMockShopifyHttp({ access_token: 'shpat_sync_all_tok', shopId: '665544' }),
+    });
+
+    const mockHttp = {
+      async get(url) {
+        if (url.includes('/products.json')) {
+          return {
+            data: {
+              products: [
+                {
+                  id: 301,
+                  title: 'Premium Tumbler',
+                  body_html: '<p>Insulated <strong>steel</strong> cup.</p>',
+                  tags: 'summer, drinkware',
+                  status: 'active',
+                  variants: [
+                    { id: 3011, title: 'Default', sku: 'TUMB-1', price: '34.00', compare_at_price: '45.00', inventory_quantity: 12 },
+                  ],
+                },
+              ],
+            },
+            headers: {},
+          };
+        }
+        if (url.includes('/orders.json')) {
+          return {
+            data: {
+              orders: [{ id: 801, order_number: 2001, currency: 'USD', total_price: '34.00', financial_status: 'paid' }],
+            },
+            headers: {},
+          };
+        }
+        throw new Error(`Unexpected GET ${url}`);
+      },
+    };
+
+    // Background sync returns 202 with in_progress job and finishes via dispatcher
+    const bgTasks = [];
+    const bgRes = createMockRes();
+    await WhiteLabelShopifyController.sync(
+      {
+        _masterDb: masterDb,
+        _httpClient: mockHttp,
+        _backgroundDispatcher: (fn) => bgTasks.push(fn()),
+        identity: { id: 'user_a', email: 'owner@acme.com', role: 'brand' },
+        body: { background: true, scope: 'all' },
+      },
+      bgRes.res
+    );
+    assert.strictEqual(bgRes.result.statusCode, 202);
+    assert.strictEqual(bgRes.result.body.data.status, 'in_progress');
+    await Promise.all(bgTasks);
+
+    const statusRes = createMockRes();
+    await WhiteLabelShopifyController.syncStatus(
+      {
+        _masterDb: masterDb,
+        identity: { id: 'user_a', email: 'owner@acme.com', role: 'brand' },
+        query: {},
+      },
+      statusRes.res
+    );
+    assert.strictEqual(statusRes.result.statusCode, 200);
+    assert.strictEqual(statusRes.result.body.data.sync_status, 'completed');
+    assert.strictEqual(statusRes.result.body.data.product_count, 1);
+    assert.strictEqual(statusRes.result.body.data.order_count, 1);
+    assert.strictEqual(statusRes.result.body.data.recent_jobs[0].status, 'completed');
+
+    const storedProd = masterDb.collections.whitelabel_shopify_products[0];
+    assert.strictEqual(storedProd.description, 'Insulated steel cup.');
+    assert.strictEqual(storedProd.sku, 'TUMB-1');
+    assert.strictEqual(storedProd.compare_at_price, 45);
+    assert.strictEqual(storedProd.inventory_quantity, 12);
+
+    // Revoked token (401 from Shopify) marks connection as reauthorization_required
+    const revokedRes = createMockRes();
+    await WhiteLabelShopifyController.syncProducts(
+      {
+        _masterDb: masterDb,
+        _httpClient: {
+          async get() {
+            const err = new Error('Unauthorized');
+            err.response = { status: 401 };
+            throw err;
+          },
+        },
+        identity: { id: 'user_a', email: 'owner@acme.com', role: 'brand' },
+        body: {},
+      },
+      revokedRes.res
+    );
+    assert.strictEqual(revokedRes.result.statusCode, 401);
+
+    const connStatus = await ShopifyService.getConnectionStatus({ tenant: tenantA, masterDb });
+    assert.strictEqual(connStatus.reauthorization_required, true);
+    assert.strictEqual(connStatus.ui_state, 'reauthorization_required');
+  });
+
+  test('Shopify tracking events deduplicate safely, link order webhooks, and respect tracking toggle', async () => {
+    const masterDb = seedBaseDb();
+    const tenantA = masterDb.collections.tenants[0];
+    const tenantB = masterDb.collections.tenants[1];
+    const shopDomain = 'tracking-store.myshopify.com';
+
+    const init = await ShopifyService.initiateConnection({
+      tenant: tenantA,
+      userId: 'user_a',
+      shopDomain,
+      masterDb,
+    });
+    const state = new URL(init.authorization_url).searchParams.get('state');
+    await ShopifyService.handleOAuthCallback({
+      query: signShopifyQuery(
+        { code: 'code_trk', shop: shopDomain, state },
+        process.env.SHOPIFY_API_SECRET
+      ),
+      masterDb,
+      httpClient: createMockShopifyHttp({ access_token: 'shpat_trk_tok', shopId: '112299' }),
+    });
+
+    // Public storefront event mapped by connected shop_domain
+    const ev1 = createMockRes();
+    await WhiteLabelShopifyController.trackEvent(
+      {
+        _masterDb: masterDb,
+        body: {
+          shop: shopDomain,
+          event_type: 'add_to_cart',
+          event_id: 'evt_atc_1',
+          shopify_product_id: '301',
+          quantity: 2,
+          campaign_unique_id: 'camp_123',
+        },
+      },
+      ev1.res
+    );
+    assert.strictEqual(ev1.result.statusCode, 200);
+    assert.strictEqual(ev1.result.body.data.duplicate, false);
+
+    // Duplicate tracking event ignored idempotently
+    const evDup = createMockRes();
+    await WhiteLabelShopifyController.trackEvent(
+      {
+        _masterDb: masterDb,
+        body: {
+          shop: shopDomain,
+          event_type: 'add_to_cart',
+          event_id: 'evt_atc_1',
+          shopify_product_id: '301',
+        },
+      },
+      evDup.res
+    );
+    assert.strictEqual(evDup.result.statusCode, 200);
+    assert.strictEqual(evDup.result.body.data.duplicate, true);
+
+    // Authenticated Tenant B cannot emit tracking events claiming Tenant A's shop_domain
+    const crossTenantTrack = createMockRes();
+    await WhiteLabelShopifyController.trackEvent(
+      {
+        _masterDb: masterDb,
+        identity: { id: 'user_b', email: 'owner@beta.com', role: 'brand' },
+        tenant: tenantB,
+        body: {
+          shop: shopDomain,
+          event_type: 'product_viewed',
+          event_id: 'evt_cross_1',
+        },
+      },
+      crossTenantTrack.res
+    );
+    assert.strictEqual(crossTenantTrack.result.statusCode, 404);
+
+    // Order webhook automatically records purchase_completed tracking event
+    const orderPayload = {
+      id: 9901,
+      order_number: 3001,
+      currency: 'USD',
+      total_price: '120.00',
+      landing_site: '/products/tumbler?ref=aff_99',
+      discount_codes: [{ code: 'AFF10', amount: '10.00', type: 'fixed_amount' }],
+      line_items: [{ id: 1, product_id: 301, quantity: 1, price: '120.00' }],
+    };
+    const rawOrder = JSON.stringify(orderPayload);
+    const hmac = crypto.createHmac('sha256', process.env.SHOPIFY_API_SECRET).update(Buffer.from(rawOrder, 'utf8')).digest('base64');
+    const bgTasks = [];
+    await WhiteLabelShopifyController.webhook(
+      {
+        _masterDb: masterDb,
+        _backgroundDispatcher: (fn) => bgTasks.push(fn()),
+        headers: {
+          'x-shopify-topic': 'orders/create',
+          'x-shopify-shop-domain': shopDomain,
+          'x-shopify-webhook-id': 'wh_ord_9901',
+          'x-shopify-hmac-sha256': hmac,
+        },
+        rawBody: Buffer.from(rawOrder, 'utf8'),
+        body: orderPayload,
+      },
+      createMockRes().res
+    );
+    await Promise.all(bgTasks);
+
+    const summaryRes = createMockRes();
+    await WhiteLabelShopifyController.trackingStatus(
+      {
+        _masterDb: masterDb,
+        identity: { id: 'user_a', email: 'owner@acme.com', role: 'brand' },
+        query: {},
+      },
+      summaryRes.res
+    );
+    assert.strictEqual(summaryRes.result.statusCode, 200);
+    assert.strictEqual(summaryRes.result.body.data.event_counts.add_to_cart, 1);
+    assert.strictEqual(summaryRes.result.body.data.event_counts.purchase_completed, 1);
+
+    // Disable tracking via settings endpoint
+    const toggleRes = createMockRes();
+    await WhiteLabelShopifyController.updateTrackingSettings(
+      {
+        _masterDb: masterDb,
+        identity: { id: 'user_a', email: 'owner@acme.com', role: 'brand' },
+        body: { tracking_enabled: false },
+      },
+      toggleRes.res
+    );
+    assert.strictEqual(toggleRes.result.statusCode, 200);
+    assert.strictEqual(toggleRes.result.body.data.tracking_enabled, false);
+  });
+
+  test('Super Admin monitoring endpoints enforce RBAC and redact all Shopify credentials', async () => {
+    const masterDb = seedBaseDb();
+    const tenantA = masterDb.collections.tenants[0];
+    const shopDomain = 'admin-monitored.myshopify.com';
+
+    const init = await ShopifyService.initiateConnection({
+      tenant: tenantA,
+      userId: 'user_a',
+      shopDomain,
+      masterDb,
+    });
+    const state = new URL(init.authorization_url).searchParams.get('state');
+    await ShopifyService.handleOAuthCallback({
+      query: signShopifyQuery(
+        { code: 'code_adm', shop: shopDomain, state },
+        process.env.SHOPIFY_API_SECRET
+      ),
+      masterDb,
+      httpClient: createMockShopifyHttp({ access_token: 'shpat_super_secret_admin_test', shopId: '445566' }),
+    });
+
+    // Non-super-admin (brand / tenant user) rejected with 403
+    const forbiddenRes = createMockRes();
+    await WhiteLabelAdminController.listShopifyIntegrations(
+      {
+        _masterDb: masterDb,
+        identity: { id: 'user_a', email: 'owner@acme.com', role: 'brand' },
+        query: {},
+      },
+      forbiddenRes.res
+    );
+    assert.strictEqual(forbiddenRes.result.statusCode, 403);
+
+    // Tenant-scoped super admin spoof blocked with 403
+    const tenantScopedRes = createMockRes();
+    await WhiteLabelAdminController.listShopifyIntegrations(
+      {
+        _masterDb: masterDb,
+        identity: { id: 'admin_1', email: 'admin@upfilly.com', role: 'super_admin' },
+        tenant: tenantA,
+        query: {},
+      },
+      tenantScopedRes.res
+    );
+    assert.strictEqual(tenantScopedRes.result.statusCode, 403);
+
+    // Authorized Super Admin lists all integrations without secrets
+    const listRes = createMockRes();
+    await WhiteLabelAdminController.listShopifyIntegrations(
+      {
+        _masterDb: masterDb,
+        identity: { id: 'admin_1', email: 'admin@upfilly.com', role: 'super_admin' },
+        query: { search: 'admin-monitored' },
+      },
+      listRes.res
+    );
+    assert.strictEqual(listRes.result.statusCode, 200);
+    assert.strictEqual(listRes.result.body.data.items.length, 1);
+    assert.strictEqual(listRes.result.body.data.kpis.connected, 1);
+    assert(!JSON.stringify(listRes.result.body).includes('shpat_super_secret_admin_test'));
+    assert(!JSON.stringify(listRes.result.body).includes('encrypted_access_token'));
+
+    // Authorized Super Admin fetches tenant integration details without secrets
+    const detailRes = createMockRes();
+    await WhiteLabelAdminController.getShopifyIntegrationDetails(
+      {
+        _masterDb: masterDb,
+        identity: { id: 'admin_1', email: 'admin@upfilly.com', role: 'super_admin' },
+        params: { tenantId: String(TENANT_A_ID) },
+      },
+      detailRes.res
+    );
+    assert.strictEqual(detailRes.result.statusCode, 200);
+    assert.strictEqual(detailRes.result.body.data.integration.store.shop_domain, shopDomain);
+    assert(!JSON.stringify(detailRes.result.body).includes('shpat_super_secret_admin_test'));
+    assert(!JSON.stringify(detailRes.result.body).includes('encrypted_access_token'));
   });
 
   let passed = 0;

@@ -6,8 +6,8 @@ This integration allows each registered white-label tenant (`Tenants` on the `mu
 
 ### Provisioning Capability & Limitation Note
 
-- **Connecting an Existing Shopify Store (Implemented):** Uses Shopify's official App OAuth 2.0 Authorization Code flow and Shopify Admin REST API (`shop.json`) to verify store ownership and store encrypted offline access tokens (`AES-256-GCM`).
-- **Automatic Store Creation (Requires Shopify Partner Eligibility):** Standard Shopify Admin APIs and public App OAuth **cannot** programmatically create new Shopify merchant stores. Automated store creation requires an eligible **Shopify Partner Organization / Plus or Development Store provisioning workflow** with Partner API credentials (`SHOPIFY_PARTNER_ORG_ID`, `SHOPIFY_PARTNER_API_TOKEN`), which are **not configured** in this repository. Accordingly, `ShopifyService.getProvisioningCapability()` reports `mode: "oauth_connect_only"` (`store_creation_supported: false`), and white-label onboarding uses a **non-blocking OAuth 2.0 step** after or alongside tenant creation while merchants create stores manually in Shopify Partners / Shopify Signup if they do not already have one.
+- **Connecting an Existing Shopify Store:** Uses Shopify's official App OAuth 2.0 Authorization Code flow and Shopify Admin REST API (`shop.json`) to verify store ownership and store encrypted offline access tokens (`AES-256-GCM`).
+- **No Store Creation:** Upfilly does not create Shopify stores or merchant accounts (`ShopifyService.getProvisioningCapability()` reports `mode: "oauth_connect_only"`, `store_creation_supported: false`). White-label onboarding uses a non-blocking OAuth 2.0 step alongside tenant creation for connecting existing stores.
 
 ### Architecture Diagram
 
@@ -53,8 +53,8 @@ Add the following to your server environment (never commit real secrets to git o
 | `SHOPIFY_CALLBACK_URL` | Recommended | `https://api.upfilly.com/api/whitelabel/shopify/callback` | HTTPS callback URL (falls back to `${BACK_WEB_URL}/api/whitelabel/shopify/callback`) |
 | `SHOPIFY_TOKEN_ENCRYPTION_KEY` | Recommended | (fallback: `CRYPTO_SECREATE_KEY`) | Dedicated secret used to derive the 32-byte AES-256-GCM key |
 | `SHOPIFY_OAUTH_STATE_TTL_MS` | No | `600000` | OAuth `state` expiration in milliseconds (default 10 min) |
-| `SHOPIFY_PARTNER_ORG_ID` | Optional | Empty | Reserved for eligible Partner store-creation workflows |
-| `SHOPIFY_PARTNER_API_TOKEN` | Optional | Empty | Reserved for eligible Partner store-creation workflows |
+
+> See [SHOPIFY_INTEGRATION.md](./SHOPIFY_INTEGRATION.md) for the complete reference covering `/api/shopify/*`, sync, tracking, webhooks, and Super Admin monitoring endpoints.
 
 ---
 

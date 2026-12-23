@@ -90,11 +90,60 @@ module.exports.http = {
     *                                                                          *
     ***************************************************************************/
 
-    // bodyParser: (function _configureBodyParser(){
-    //   var skipper = require('skipper');
-    //   var middlewareFn = skipper({ strict: true });
-    //   return middlewareFn;
-    // })(),
+    bodyParser: (function _configureBodyParser() {
+      var skipper = require('skipper')({ strict: true });
+      return function (req, res, next) {
+        var reqUrl = String(req.originalUrl || req.url || '').split('?')[0];
+        var isShopifyWebhook =
+          req.method === 'POST' &&
+          (reqUrl === '/api/shopify/webhooks' ||
+            reqUrl.startsWith('/api/shopify/webhooks/') ||
+            reqUrl === '/api/whitelabel/shopify/webhooks' ||
+            reqUrl.startsWith('/api/whitelabel/shopify/webhooks/'));
+
+        if (isShopifyWebhook) {
+          var chunks = [];
+          var size = 0;
+          var maxBytes = 5 * 1024 * 1024;
+          var aborted = false;
+
+          req.on('data', function (chunk) {
+            size += chunk.length;
+            if (size > maxBytes && !aborted) {
+              aborted = true;
+              return res.status(413).json({
+                success: false,
+                error: {
+                  code: 413,
+                  error_code: 'PAYLOAD_TOO_LARGE',
+                  message: 'Webhook payload too large.',
+                },
+              });
+            }
+            if (!aborted) {
+              chunks.push(chunk);
+            }
+          });
+
+          req.on('end', function () {
+            if (aborted) return;
+            var rawBuf = Buffer.concat(chunks);
+            req.rawBody = rawBuf;
+            try {
+              req.body = rawBuf.length > 0 ? JSON.parse(rawBuf.toString('utf8')) : {};
+            } catch (e) {
+              req.body = {};
+            }
+            return next();
+          });
+
+          req.on('error', next);
+          return;
+        }
+
+        return skipper(req, res, next);
+      };
+    })(),
 
   },
 
