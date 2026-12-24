@@ -666,13 +666,13 @@ exports.getCategoryWithSub = async (req, res) => {
             query.type = type;
         }
 
+        let catTypeFilter = null;
         if (cat_type) {
-            cat_type = await Services.Utils.string_to_array(cat_type);
-            query.cat_type = { $in: cat_type };
+            catTypeFilter = await Services.Utils.string_to_array(cat_type);
         }
 
         if (parent_id) {
-            query.parent_id = parent_id;
+            query.parent_id = ObjectId.isValid(parent_id) ? new ObjectId(parent_id) : parent_id;
         }
 
         // Pipeline Stages
@@ -694,6 +694,33 @@ exports.getCategoryWithSub = async (req, res) => {
                     preserveNullAndEmptyArrays: true
                 }
             },
+        ];
+
+        if (catTypeFilter && catTypeFilter.length > 0) {
+            pipeline.push({
+                $match: {
+                    $expr: {
+                        $in: [
+                            {
+                                $cond: {
+                                    if: {
+                                        $and: [
+                                            { $ne: ["$parent_id", null] },
+                                            { $ifNull: ["$categories_details.cat_type", false] }
+                                        ]
+                                    },
+                                    then: "$categories_details.cat_type",
+                                    else: "$cat_type"
+                                }
+                            },
+                            catTypeFilter
+                        ]
+                    }
+                }
+            });
+        }
+
+        pipeline.push(
             {
                 $lookup: {
                     from: "subchildcategory",
@@ -703,8 +730,20 @@ exports.getCategoryWithSub = async (req, res) => {
                             $match: {
                                 $expr: {
                                     $and: [
-                                        { $eq: ["$category_id", "$$category_id"] },
-                                        { $eq: ["$sub_category_id", "$$sub_category_id"] },
+                                        { $ne: [{ $ifNull: ["$sub_category_id", null] }, null] },
+                                        {
+                                            $or: [
+                                                { $eq: ["$sub_category_id", "$$sub_category_id"] },
+                                                { $eq: [{ $toString: "$sub_category_id" }, { $toString: "$$sub_category_id" }] }
+                                            ]
+                                        },
+                                        {
+                                            $or: [
+                                                { $eq: [{ $ifNull: ["$category_id", null] }, null] },
+                                                { $eq: ["$category_id", "$$category_id"] },
+                                                { $eq: [{ $toString: "$category_id" }, { $toString: "$$category_id" }] }
+                                            ]
+                                        },
                                         { $eq: ["$isDeleted", "$$isDeleted"] }
                                     ]
                                 }
@@ -754,7 +793,7 @@ exports.getCategoryWithSub = async (req, res) => {
                     }
                 }
             }
-        ];
+        );
 
         let projection = {
             $project: {
