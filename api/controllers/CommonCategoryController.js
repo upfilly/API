@@ -63,7 +63,7 @@ exports.editCommonCategory = async (req, res) => {
             throw validation_result.message;
         }
 
-        let { name, type, id, region_id } = req.body;
+        let { name, type, id, region_id, parent_id } = req.body;
 
         let query = {
             type: type,
@@ -75,6 +75,17 @@ exports.editCommonCategory = async (req, res) => {
         let name_exist = await CommonCategories.findOne(query);
         if (name_exist) {
             throw constants.COMMON_CATEGORIES.ALREADY_EXIST;
+        }
+
+        if (req.body.cat_type === "" || req.body.cat_type === null) {
+            delete req.body.cat_type;
+        }
+
+        if (parent_id && !req.body.cat_type) {
+            let parent_category = await CommonCategories.findOne({ id: parent_id, isDeleted: false });
+            if (parent_category && parent_category.cat_type) {
+                req.body.cat_type = parent_category.cat_type;
+            }
         }
 
         req.body.updatedBy = req.identity.id;
@@ -90,6 +101,12 @@ exports.editCommonCategory = async (req, res) => {
 
         let edit_category = await CommonCategories.updateOne({ id: id }, req.body);
         if (edit_category) {
+            if (type === 'main' && req.body.cat_type) {
+                await CommonCategories.update(
+                    { parent_id: id, isDeleted: false },
+                    { cat_type: req.body.cat_type, updatedBy: req.identity.id }
+                );
+            }
             if (['team'].includes(req.identity.role)) {
                 await Services.AuditTrial.create_audit_trial(req.identity.id, 'commoncategories', 'updated', edit_category, get_category)
             }
