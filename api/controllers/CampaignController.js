@@ -150,6 +150,149 @@ generateRandom8DigitNumber = function () {
   return Math.floor(Math.random() * (max - min + 1)) + min;
 };
 
+/**
+ * Synchronizes BrandAffiliateAssociation rows for a campaign's assigned affiliates.
+ * For automatic approval campaigns, assigned affiliates are marked accepted right away.
+ */
+const syncPrivateCampaignAffiliates = async ({
+  campaignId,
+  brandId,
+  affiliateIds,
+  actorId,
+  actorFullName,
+  campaignName,
+  campaignType,
+  removeUnlisted = false,
+}) => {
+  const normalizedIds = [
+    ...new Set(
+      (Array.isArray(affiliateIds) ? affiliateIds : [])
+        .map((item) => {
+          if (!item) return null;
+          if (typeof item === "string") return item.trim() || null;
+          if (typeof item === "object") {
+            if (item.affiliate_id) {
+              return typeof item.affiliate_id === "object"
+                ? String(item.affiliate_id.id || item.affiliate_id._id || "")
+                : String(item.affiliate_id);
+            }
+            if (item.id || item._id) return String(item.id || item._id);
+          }
+          return null;
+        })
+        .filter(Boolean)
+    ),
+  ];
+
+  const isAutomatic = campaignType === "automatic";
+  const existingAssociations = await BrandAffiliateAssociation.find({
+    campaign_id: campaignId,
+    brand_id: brandId,
+    isDeleted: false,
+  });
+
+  const existingByAffiliate = new Map();
+  for (const assoc of existingAssociations) {
+    const key = String(assoc.affiliate_id);
+    if (!existingByAffiliate.has(key)) {
+      existingByAffiliate.set(key, []);
+    }
+    existingByAffiliate.get(key).push(assoc);
+  }
+
+  const targetSet = new Set(normalizedIds);
+
+  if (removeUnlisted) {
+    for (const assoc of existingAssociations) {
+      if (!targetSet.has(String(assoc.affiliate_id))) {
+        await BrandAffiliateAssociation.updateOne({ id: assoc.id }).set({
+          isDeleted: true,
+          isActive: false,
+          status: "removed",
+          updatedBy: actorId,
+        });
+      }
+    }
+  }
+
+  const newlyAssignedIds = [];
+
+  for (const affId of normalizedIds) {
+    const matching = existingByAffiliate.get(affId) || [];
+
+    if (matching.length > 0) {
+      const primary = matching[0];
+      if (matching.length > 1) {
+        const duplicateIds = matching.slice(1).map((m) => m.id);
+        await BrandAffiliateAssociation.update({ id: duplicateIds }).set({
+          isDeleted: true,
+          isActive: false,
+          updatedBy: actorId,
+        });
+      }
+
+      if (isAutomatic && primary.status !== "accepted") {
+        const hasActive = await BrandAffiliateAssociation.findOne({
+          affiliate_id: affId,
+          brand_id: brandId,
+          isDeleted: false,
+          isActive: true,
+          id: { "!=": primary.id },
+        });
+        await BrandAffiliateAssociation.updateOne({ id: primary.id }).set({
+          status: "accepted",
+          accepted_at: new Date(),
+          isActive: !hasActive,
+          updatedBy: actorId,
+        });
+      } else if (
+        !isAutomatic &&
+        ["removed", "rejected"].includes(primary.status)
+      ) {
+        await BrandAffiliateAssociation.updateOne({ id: primary.id }).set({
+          status: "pending",
+          isActive: false,
+          updatedBy: actorId,
+        });
+      }
+    } else {
+      const payload = {
+        affiliate_id: affId,
+        campaign_id: campaignId,
+        brand_id: brandId,
+        addedBy: actorId,
+        source: "campaign",
+      };
+
+      if (isAutomatic) {
+        const hasActive = await BrandAffiliateAssociation.findOne({
+          affiliate_id: affId,
+          brand_id: brandId,
+          isDeleted: false,
+          isActive: true,
+        });
+        payload.status = "accepted";
+        payload.accepted_at = new Date();
+        payload.isActive = !hasActive;
+      }
+
+      await BrandAffiliateAssociation.create(payload);
+      newlyAssignedIds.push(affId);
+    }
+  }
+
+  for (const current_affiliate_id of newlyAssignedIds) {
+    await Notifications.create({
+      send_to: current_affiliate_id,
+      title: `Campaign | ${Services.Utils.title_case(campaignName)} | ${Services.Utils.title_case(actorFullName || "")}`,
+      message: `You have a new campaign request from ${Services.Utils.title_case(actorFullName || "")}`,
+      type: "campaign",
+      addedBy: actorId,
+      campaign_id: campaignId,
+    });
+  }
+};
+
 exports.addCampaign = async (req, res) => {
   try {
     // if (req.identity.role !== "brand") {
@@ -251,28 +394,41 @@ exports.addCampaign = async (req, res) => {
     let add_campaign = await Campaign.create(req.body).fetch();
 
     if (add_campaign) {
-      //Create entries for all these affiliates in PublicPrivateCampaigns table
-      let createPPCampaignsPromises = affiliate_id_list.map((id) => {
-        return BrandAffiliateAssociation.create({
-          affiliate_id: id,
-          campaign_id: add_campaign.id,
-          brand_id: brand_id,
-          addedBy: req.identity.id,
+      if (req.body.access_type === "private") {
+        await syncPrivateCampaignAffiliates({
+          campaignId: add_campaign.id,
+          brandId: brand_id,
+          affiliateIds: affiliate_id_list,
+          actorId: req.identity.id,
+          actorFullName: req.identity.fullName,
+          campaignName: add_campaign.name,
+          campaignType: add_campaign.campaign_type,
+          removeUnlisted: false,
         });
-      });
+      } else {
+        //Create entries for all these affiliates in PublicPrivateCampaigns table
+        let createPPCampaignsPromises = affiliate_id_list.map((id) => {
+          return BrandAffiliateAssociation.create({
+            affiliate_id: id,
+            campaign_id: add_campaign.id,
+            brand_id: brand_id,
+            addedBy: req.identity.id,
+          });
+        });
 
-      // Wait for all the promises to resolve
-      await Promise.all(createPPCampaignsPromises);
-      for (let current_affiliate_id of affiliate_id_list) {
-        let notification_payload = {};
-        notification_payload.send_to = current_affiliate_id;
-        notification_payload.title = `Campaign | ${Services.Utils.title_case(add_campaign.name)} | ${Services.Utils.title_case(req.identity.fullName)}`;
-        notification_payload.message = `You have a new campaign request from ${Services.Utils.title_case(req.identity.fullName)}`;
-        notification_payload.type = "campaign";
-        notification_payload.addedBy = req.identity.id;
-        notification_payload.campaign_id = add_campaign.id;
-        let create_notification =
-          await Notifications.create(notification_payload).fetch();
+        // Wait for all the promises to resolve
+        await Promise.all(createPPCampaignsPromises);
+        for (let current_affiliate_id of affiliate_id_list) {
+          let notification_payload = {};
+          notification_payload.send_to = current_affiliate_id;
+          notification_payload.title = `Campaign | ${Services.Utils.title_case(add_campaign.name)} | ${Services.Utils.title_case(req.identity.fullName)}`;
+          notification_payload.message = `You have a new campaign request from ${Services.Utils.title_case(req.identity.fullName)}`;
+          notification_payload.type = "campaign";
+          notification_payload.addedBy = req.identity.id;
+          notification_payload.campaign_id = add_campaign.id;
+          let create_notification =
+            await Notifications.create(notification_payload).fetch();
+        }
       }
       //------------------------Create Logs here -------------------------------
       if (add_campaign) {
@@ -376,12 +532,32 @@ exports.editCampaign = async (req, res) => {
         }).set({ isDefault: false });
     }
 
-    if (req.body.affiliate_id === null) {
+    const hasAffiliateArray = Array.isArray(req.body.affiliate_id);
+    const incomingAffiliateIds = hasAffiliateArray
+      ? [...req.body.affiliate_id]
+      : null;
+
+    if (req.body.affiliate_id === null || hasAffiliateArray) {
       delete req.body.affiliate_id;
     }
     req.body.updatedBy = req.identity.id;
     let edit_campaign = await Campaign.updateOne({ id: id }).set(req.body);
     if (edit_campaign) {
+      if (hasAffiliateArray) {
+        const effectiveAccessType =
+          edit_campaign.access_type || get_campaign.access_type;
+        await syncPrivateCampaignAffiliates({
+          campaignId: id,
+          brandId: get_campaign.brand_id,
+          affiliateIds: incomingAffiliateIds,
+          actorId: req.identity.id,
+          actorFullName: req.identity.fullName,
+          campaignName: edit_campaign.name || get_campaign.name,
+          campaignType:
+            edit_campaign.campaign_type || get_campaign.campaign_type,
+          removeUnlisted: effectiveAccessType === "private",
+        });
+      }
       if (["operator", "super_user"].includes(req.identity.role)) {
         let get_account_manager = await Users.findOne({
           id: req.identity.addedBy,
