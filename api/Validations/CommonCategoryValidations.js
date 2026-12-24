@@ -22,13 +22,15 @@ exports.editCommonCategory = async (req, res, next) => {
     const schema = Joi.object({
         id: Joi.string().required(),
         type: Joi.string().required().valid("sub", "main"),
-        cat_type: Joi.string().optional().valid("faq", "blog", "product", "promotional_models", "property_types", "advertiser_categories", "creative_assets"),
+        cat_type: Joi.string().valid("faq", "blog", "product", "promotional_models", "property_types", "advertiser_categories", "creative_assets").optional().allow("", null),
         parent_id: Joi.string().when('type', {
             is: "sub",
             then: Joi.string().required(),
             otherwise: Joi.string().optional().allow(null),
         }),
         name: Joi.string().required(),
+        isPopular: Joi.boolean().optional(),
+        main_category_name: Joi.string().optional().allow("", null),
 
     });
     return await Validate(schema, req, res);

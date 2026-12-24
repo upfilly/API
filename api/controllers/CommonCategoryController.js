@@ -68,7 +68,7 @@ exports.editCommonCategory = async (req, res) => {
             throw validation_result.message;
         }
 
-        let { name, type, id, region_id, parent_id, cat_type } = req.body;
+        let { name, type, id, region_id, parent_id } = req.body;
 
         let query = {
             type: type,
@@ -82,7 +82,11 @@ exports.editCommonCategory = async (req, res) => {
             throw constants.COMMON_CATEGORIES.ALREADY_EXIST;
         }
 
-        if (parent_id && !cat_type) {
+        if (req.body.cat_type === "" || req.body.cat_type === null) {
+            delete req.body.cat_type;
+        }
+
+        if (parent_id && !req.body.cat_type) {
             let parent_category = await CommonCategories.findOne({ id: parent_id, isDeleted: false });
             if (parent_category && parent_category.cat_type) {
                 req.body.cat_type = parent_category.cat_type;
@@ -92,6 +96,7 @@ exports.editCommonCategory = async (req, res) => {
         req.body.updatedBy = req.identity.id;
         req.body.name = req.body.name.toLowerCase();
         delete req.body.type;
+        delete req.body.main_category_name;
 
         let get_category = await CommonCategories.findOne({ id: id, isDeleted: false });
         if (!get_category) {
