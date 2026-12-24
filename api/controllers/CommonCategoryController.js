@@ -915,13 +915,33 @@ exports.getCategoryWithSub = async (req, res) => {
             }
 
             if (subStringIds.length > 0) {
-                const subChildDocs = await categoryDb
+                const subChildQuery = {
+                    isDeleted: { $ne: true },
+                    sub_category_id: { $in: [...subObjectIds, ...subStringIds] }
+                };
+
+                let subChildDocs = await categoryDb
                     .collection('subchildcategory')
-                    .find({
-                        isDeleted: { $ne: true },
-                        sub_category_id: { $in: [...subObjectIds, ...subStringIds] }
-                    })
+                    .find(subChildQuery)
                     .toArray();
+
+                if (subChildDocs.length === 0 && db && db !== categoryDb) {
+                    try {
+                        subChildDocs = await db
+                            .collection('subchildcategory')
+                            .find(subChildQuery)
+                            .toArray();
+                    } catch (e) {}
+                }
+
+                if (subChildDocs.length === 0 && req.tenantDb && req.tenantDb !== categoryDb && req.tenantDb !== db) {
+                    try {
+                        subChildDocs = await req.tenantDb
+                            .collection('subchildcategory')
+                            .find(subChildQuery)
+                            .toArray();
+                    } catch (e) {}
+                }
 
                 const subChildMap = new Map();
                 for (const sc of subChildDocs) {
