@@ -624,11 +624,28 @@ exports.getAllSubsCommonCategory = async (req, res) => {
 // }
 exports.getCategoryWithSub = async (req, res) => {
     try {
+        const cleanParam = (val) => {
+            if (val === undefined || val === null) return '';
+            const str = String(val).trim();
+            return (str === '' || str === 'null' || str === 'undefined') ? '' : val;
+        };
+
         let query = {};
-        let count = req.param('count') || 10;
-        let page = req.param('page') || 1;
-        let { search, isDeleted, status, sortBy, type, cat_type, parent_id } = req.query;
-        let skipNo = (Number(page) - 1) * Number(count);
+        const rawCount = cleanParam(req.param('count'));
+        const rawPage = cleanParam(req.param('page'));
+        const hasCount = rawCount !== '' && Number.isFinite(Number(rawCount)) && Number(rawCount) > 0;
+        const hasPage = rawPage !== '' && Number.isFinite(Number(rawPage)) && Number(rawPage) > 0;
+        let count = hasCount ? Number(rawCount) : 10;
+        let page = hasPage ? Number(rawPage) : 1;
+
+        let search = cleanParam(req.query.search);
+        let isDeleted = cleanParam(req.query.isDeleted);
+        const status = cleanParam(req.query.status);
+        const sortBy = cleanParam(req.query.sortBy);
+        const type = cleanParam(req.query.type);
+        const cat_type = cleanParam(req.query.cat_type);
+        const parent_id = cleanParam(req.query.parent_id);
+        let skipNo = (page - 1) * count;
 
         if (search) {
             search = Services.Utils.remove_special_char_exept_underscores(search);
@@ -724,37 +741,20 @@ exports.getCategoryWithSub = async (req, res) => {
             {
                 $lookup: {
                     from: "subchildcategory",
-                    let: { category_id: "$parent_id", sub_category_id: "$_id", isDeleted: false },
-                    pipeline: [
-                        {
-                            $match: {
-                                $expr: {
-                                    $and: [
-                                        { $ne: [{ $ifNull: ["$sub_category_id", null] }, null] },
-                                        {
-                                            $or: [
-                                                { $eq: ["$sub_category_id", "$$sub_category_id"] },
-                                                { $eq: [{ $toString: "$sub_category_id" }, { $toString: "$$sub_category_id" }] }
-                                            ]
-                                        },
-                                        {
-                                            $or: [
-                                                { $eq: [{ $ifNull: ["$category_id", null] }, null] },
-                                                { $eq: ["$category_id", "$$category_id"] },
-                                                { $eq: [{ $toString: "$category_id" }, { $toString: "$$category_id" }] }
-                                            ]
-                                        },
-                                        { $eq: ["$isDeleted", "$$isDeleted"] }
-                                    ]
-                                }
-                            }
-                        }
-                    ],
+                    localField: "_id",
+                    foreignField: "sub_category_id",
                     as: "subchildcategory"
                 }
             },
             {
                 $addFields: {
+                    subchildcategory: {
+                        $filter: {
+                            input: { $ifNull: ["$subchildcategory", []] },
+                            as: "sc",
+                            cond: { $ne: ["$$sc.isDeleted", true] }
+                        }
+                    },
                     parent_cat_name: {
                         $cond: {
                             if: { $eq: ["$parent_id", null] },
@@ -875,22 +875,79 @@ exports.getCategoryWithSub = async (req, res) => {
 
         // Execute pipeline
         let totalresult = await db.collection('commoncategories').aggregate(pipeline).toArray();
-        pipeline.push({
-            $skip: Number(skipNo)
-        });
-        pipeline.push({
-            $limit: Number(count)
-        });
-        let result = await db.collection("commoncategories").aggregate(pipeline).toArray();
+        let result = totalresult;
+        if (hasPage || hasCount) {
+            pipeline.push({
+                $skip: Number(skipNo)
+            });
+            pipeline.push({
+                $limit: Number(count)
+            });
+            result = await db.collection("commoncategories").aggregate(pipeline).toArray();
+        }
+
+        // Hydrate subchildcategory reliably across ObjectId and string sub_category_id values
+        if (Array.isArray(result) && result.length > 0) {
+            const subObjectIds = [];
+            const subStringIds = [];
+            const seenSubIds = new Set();
+
+            for (const cat of result) {
+                if (!cat || !Array.isArray(cat.subCategories)) continue;
+                for (const sub of cat.subCategories) {
+                    const rawSubId = sub && (sub.id || sub._id);
+                    if (!rawSubId) continue;
+                    const strId = String(rawSubId);
+                    if (seenSubIds.has(strId)) continue;
+                    seenSubIds.add(strId);
+                    subStringIds.push(strId);
+                    if (ObjectId.isValid(strId)) {
+                        subObjectIds.push(new ObjectId(strId));
+                    }
+                }
+            }
+
+            if (subStringIds.length > 0) {
+                const subChildDocs = await db
+                    .collection('subchildcategory')
+                    .find({
+                        isDeleted: { $ne: true },
+                        sub_category_id: { $in: [...subObjectIds, ...subStringIds] }
+                    })
+                    .toArray();
+
+                const subChildMap = new Map();
+                for (const sc of subChildDocs) {
+                    if (!sc || sc.sub_category_id === undefined || sc.sub_category_id === null) continue;
+                    const key = String(sc.sub_category_id);
+                    if (!subChildMap.has(key)) {
+                        subChildMap.set(key, []);
+                    }
+                    subChildMap.get(key).push(
+                        Object.assign({}, sc, { id: sc.id || (sc._id ? String(sc._id) : undefined) })
+                    );
+                }
+
+                for (const cat of result) {
+                    if (!cat || !Array.isArray(cat.subCategories)) continue;
+                    for (const sub of cat.subCategories) {
+                        const rawSubId = sub && (sub.id || sub._id);
+                        if (!rawSubId) continue;
+                        const matched = subChildMap.get(String(rawSubId));
+                        if (matched && matched.length > 0) {
+                            sub.subchildcategory = matched;
+                        } else if (!Array.isArray(sub.subchildcategory)) {
+                            sub.subchildcategory = [];
+                        }
+                    }
+                }
+            }
+        }
 
         let resData = {
             total_count: totalresult ? totalresult.length : 0,
             data: result ? result : []
         };
-
-        if (!req.param('page') && !req.param('count')) {
-            resData.data = totalresult ? totalresult : [];
-        }
 
         return response.success(resData, constants.COMMON_CATEGORIES.FETCHED_ALL, req, res);
 
