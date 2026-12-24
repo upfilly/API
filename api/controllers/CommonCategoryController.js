@@ -893,6 +893,64 @@ exports.getCategoryWithSub = async (req, res) => {
             result = await categoryDb.collection("commoncategories").aggregate(pipeline).toArray();
         }
 
+        // Hydrate subchildcategory reliably across ObjectId and string sub_category_id values
+        if (Array.isArray(result) && result.length > 0) {
+            const subObjectIds = [];
+            const subStringIds = [];
+            const seenSubIds = new Set();
+
+            for (const cat of result) {
+                if (!cat || !Array.isArray(cat.subCategories)) continue;
+                for (const sub of cat.subCategories) {
+                    const rawSubId = sub && (sub.id || sub._id);
+                    if (!rawSubId) continue;
+                    const strId = String(rawSubId);
+                    if (seenSubIds.has(strId)) continue;
+                    seenSubIds.add(strId);
+                    subStringIds.push(strId);
+                    if (ObjectId.isValid(strId)) {
+                        subObjectIds.push(new ObjectId(strId));
+                    }
+                }
+            }
+
+            if (subStringIds.length > 0) {
+                const subChildDocs = await categoryDb
+                    .collection('subchildcategory')
+                    .find({
+                        isDeleted: { $ne: true },
+                        sub_category_id: { $in: [...subObjectIds, ...subStringIds] }
+                    })
+                    .toArray();
+
+                const subChildMap = new Map();
+                for (const sc of subChildDocs) {
+                    if (!sc || sc.sub_category_id === undefined || sc.sub_category_id === null) continue;
+                    const key = String(sc.sub_category_id);
+                    if (!subChildMap.has(key)) {
+                        subChildMap.set(key, []);
+                    }
+                    subChildMap.get(key).push(
+                        Object.assign({}, sc, { id: sc.id || (sc._id ? String(sc._id) : undefined) })
+                    );
+                }
+
+                for (const cat of result) {
+                    if (!cat || !Array.isArray(cat.subCategories)) continue;
+                    for (const sub of cat.subCategories) {
+                        const rawSubId = sub && (sub.id || sub._id);
+                        if (!rawSubId) continue;
+                        const matched = subChildMap.get(String(rawSubId));
+                        if (matched && matched.length > 0) {
+                            sub.subchildcategory = matched;
+                        } else if (!Array.isArray(sub.subchildcategory)) {
+                            sub.subchildcategory = [];
+                        }
+                    }
+                }
+            }
+        }
+
         let resData = {
             total_count: totalresult ? totalresult.length : 0,
             data: result ? result : []
