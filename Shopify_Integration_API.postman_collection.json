@@ -1,0 +1,516 @@
+{
+  "info": {
+    "_postman_id": "a7b8c9d0-1234-4abc-9def-0123456789ab",
+    "name": "Upfilly Shopify Integration API",
+    "description": "Complete Postman collection for Upfilly Multi-Tenant White-Label Shopify Integration (OAuth Connection, Sync, Webhooks, Tracking, and Super Admin Monitoring).\n\n### Setup:\n1. Set `{{baseUrl}}` (e.g. `https://upfillyapi.inonecall.org` or `http://localhost:6043`).\n2. Set `{{subdomain}}` to your tenant subdomain and `{{token}}` to the tenant user's JWT.\n3. Set `{{adminToken}}` to a Super Admin JWT for the Super Admin Monitoring folder.\n4. Set `{{shopDomain}}` to your existing Shopify store domain (e.g. `ujjawalstore-j8t4ta2r.myshopify.com`).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "https://upfillyapi.inonecall.org",
+      "type": "string"
+    },
+    {
+      "key": "subdomain",
+      "value": "acme",
+      "type": "string"
+    },
+    {
+      "key": "token",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "adminToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "tenantId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "shopDomain",
+      "value": "ujjawalstore-j8t4ta2r.myshopify.com",
+      "type": "string"
+    },
+    {
+      "key": "returnUrl",
+      "value": "https://inonecall.org/settings/integrations/shopify",
+      "type": "string"
+    },
+    {
+      "key": "shopifyHmac",
+      "value": "replace_with_valid_base64_hmac",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "1. OAuth Connection & Lifecycle",
+      "item": [
+        {
+          "name": "Connect Shopify Store (/api/shopify/connect)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" },
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "x-tenant-domain", "value": "{{subdomain}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"shop\": \"{{shopDomain}}\",\n  \"return_url\": \"{{returnUrl}}\",\n  \"reconnect\": false\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/shopify/connect",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "shopify", "connect"]
+            }
+          }
+        },
+        {
+          "name": "Connect Shopify Store (White-Label Alias)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" },
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "x-tenant-domain", "value": "{{subdomain}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"shop_domain\": \"{{shopDomain}}\",\n  \"return_url\": \"{{returnUrl}}\",\n  \"reconnect\": false\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/whitelabel/shopify/connect",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "whitelabel", "shopify", "connect"]
+            }
+          }
+        },
+        {
+          "name": "OAuth Callback (Shopify Redirect)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/shopify/callback?code=sample_auth_code&shop={{shopDomain}}&state=sample_signed_state&hmac=sample_hex_hmac&format=json",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "shopify", "callback"],
+              "query": [
+                { "key": "code", "value": "sample_auth_code" },
+                { "key": "shop", "value": "{{shopDomain}}" },
+                { "key": "state", "value": "sample_signed_state" },
+                { "key": "hmac", "value": "sample_hex_hmac" },
+                { "key": "format", "value": "json" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Get Shopify Connection Status",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" },
+              { "key": "x-tenant-domain", "value": "{{subdomain}}" }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/shopify/status",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "shopify", "status"]
+            }
+          }
+        },
+        {
+          "name": "Disconnect Shopify Store",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" },
+              { "key": "x-tenant-domain", "value": "{{subdomain}}" }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/shopify/disconnect",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "shopify", "disconnect"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Product & Order Synchronization",
+      "item": [
+        {
+          "name": "Sync All (Products + Orders, Synchronous)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" },
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "x-tenant-domain", "value": "{{subdomain}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"scope\": \"all\",\n  \"background\": false,\n  \"limit\": 50,\n  \"max_pages\": 20\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/shopify/sync",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "shopify", "sync"]
+            }
+          }
+        },
+        {
+          "name": "Sync All (Background Job)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" },
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "x-tenant-domain", "value": "{{subdomain}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"scope\": \"all\",\n  \"background\": true,\n  \"limit\": 100,\n  \"max_pages\": 20\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/shopify/sync",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "shopify", "sync"]
+            }
+          }
+        },
+        {
+          "name": "Get Sync Status & Job History",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" },
+              { "key": "x-tenant-domain", "value": "{{subdomain}}" }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/shopify/sync-status",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "shopify", "sync-status"]
+            }
+          }
+        },
+        {
+          "name": "Sync Shopify Products Only",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" },
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "x-tenant-domain", "value": "{{subdomain}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"limit\": 50,\n  \"max_pages\": 20\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/shopify/sync/products",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "shopify", "sync", "products"]
+            }
+          }
+        },
+        {
+          "name": "Sync Shopify Orders Only",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" },
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "x-tenant-domain", "value": "{{subdomain}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"any\",\n  \"limit\": 50,\n  \"max_pages\": 20\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/shopify/sync/orders",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "shopify", "sync", "orders"]
+            }
+          }
+        },
+        {
+          "name": "List Synced Shopify Products",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" },
+              { "key": "x-tenant-domain", "value": "{{subdomain}}" }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/shopify/products?page=1&count=25&search=",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "shopify", "products"],
+              "query": [
+                { "key": "page", "value": "1" },
+                { "key": "count", "value": "25" },
+                { "key": "search", "value": "" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "List Synced Shopify Orders",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" },
+              { "key": "x-tenant-domain", "value": "{{subdomain}}" }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/shopify/orders?page=1&count=25&financial_status=",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "shopify", "orders"],
+              "query": [
+                { "key": "page", "value": "1" },
+                { "key": "count", "value": "25" },
+                { "key": "financial_status", "value": "" }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Shopify Webhooks",
+      "item": [
+        {
+          "name": "Register Required Webhooks",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" },
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "x-tenant-domain", "value": "{{subdomain}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"topics\": [\n    \"app/uninstalled\",\n    \"products/create\",\n    \"products/update\",\n    \"products/delete\",\n    \"orders/create\",\n    \"orders/updated\"\n  ],\n  \"webhook_address\": \"{{baseUrl}}/api/shopify/webhooks\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/shopify/webhooks/register",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "shopify", "webhooks", "register"]
+            }
+          }
+        },
+        {
+          "name": "Webhook Receiver - products/create (Signed)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Shopify-Topic", "value": "products/create" },
+              { "key": "X-Shopify-Shop-Domain", "value": "{{shopDomain}}" },
+              { "key": "X-Shopify-Webhook-Id", "value": "wh_postman_prod_101" },
+              { "key": "X-Shopify-Hmac-Sha256", "value": "{{shopifyHmac}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": 9012345678,\n  \"title\": \"Sample Snowboard\",\n  \"body_html\": \"<p>All-mountain board</p>\",\n  \"vendor\": \"ujjawalstore\",\n  \"product_type\": \"Snowboards\",\n  \"handle\": \"sample-snowboard\",\n  \"status\": \"active\",\n  \"tags\": \"winter, board\",\n  \"variants\": [\n    {\n      \"id\": 4012345678,\n      \"title\": \"Default Title\",\n      \"sku\": \"SNOW-001\",\n      \"price\": \"599.00\",\n      \"compare_at_price\": \"699.00\",\n      \"inventory_quantity\": 15\n    }\n  ],\n  \"images\": [\n    {\n      \"id\": 3012345678,\n      \"src\": \"https://cdn.shopify.com/s/files/example.png\"\n    }\n  ]\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/shopify/webhooks",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "shopify", "webhooks"]
+            }
+          }
+        },
+        {
+          "name": "Webhook Receiver - orders/create (Signed)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Shopify-Topic", "value": "orders/create" },
+              { "key": "X-Shopify-Shop-Domain", "value": "{{shopDomain}}" },
+              { "key": "X-Shopify-Webhook-Id", "value": "wh_postman_ord_201" },
+              { "key": "X-Shopify-Hmac-Sha256", "value": "{{shopifyHmac}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": 8012345678,\n  \"order_number\": 1001,\n  \"name\": \"#1001\",\n  \"currency\": \"USD\",\n  \"total_price\": \"599.00\",\n  \"subtotal_price\": \"599.00\",\n  \"total_tax\": \"0.00\",\n  \"financial_status\": \"paid\",\n  \"fulfillment_status\": null,\n  \"landing_site\": \"/products/sample-snowboard?ref=aff_123\",\n  \"discount_codes\": [\n    {\n      \"code\": \"CREATOR10\",\n      \"amount\": \"10.00\",\n      \"type\": \"percentage\"\n    }\n  ],\n  \"line_items\": [\n    {\n      \"id\": 7012345678,\n      \"product_id\": 9012345678,\n      \"variant_id\": 4012345678,\n      \"title\": \"Sample Snowboard\",\n      \"sku\": \"SNOW-001\",\n      \"quantity\": 1,\n      \"price\": \"599.00\"\n    }\n  ]\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/shopify/webhooks",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "shopify", "webhooks"]
+            }
+          }
+        },
+        {
+          "name": "Webhook Receiver - app/uninstalled (Signed)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Shopify-Topic", "value": "app/uninstalled" },
+              { "key": "X-Shopify-Shop-Domain", "value": "{{shopDomain}}" },
+              { "key": "X-Shopify-Webhook-Id", "value": "wh_postman_uninstall_301" },
+              { "key": "X-Shopify-Hmac-Sha256", "value": "{{shopifyHmac}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": 123456789,\n  \"domain\": \"{{shopDomain}}\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/shopify/webhooks",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "shopify", "webhooks"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Shopify Tracking Integration",
+      "item": [
+        {
+          "name": "Record Tracking Event (Storefront / Authenticated)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"shop\": \"{{shopDomain}}\",\n  \"event_type\": \"add_to_cart\",\n  \"event_id\": \"evt_postman_atc_001\",\n  \"shopify_product_id\": \"9012345678\",\n  \"shopify_variant_id\": \"4012345678\",\n  \"quantity\": 1,\n  \"currency\": \"USD\",\n  \"total_price\": \"599.00\",\n  \"campaign_unique_id\": \"camp_sample_01\",\n  \"affiliate_id\": \"aff_sample_01\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/shopify/tracking/events",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "shopify", "tracking", "events"]
+            }
+          }
+        },
+        {
+          "name": "Get Shopify Tracking Summary",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" },
+              { "key": "x-tenant-domain", "value": "{{subdomain}}" }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/shopify/tracking/status",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "shopify", "tracking", "status"]
+            }
+          }
+        },
+        {
+          "name": "Update Shopify Tracking Settings",
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" },
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "x-tenant-domain", "value": "{{subdomain}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"tracking_enabled\": true\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/shopify/tracking/settings",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "shopify", "tracking", "settings"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "5. Super Admin Monitoring",
+      "item": [
+        {
+          "name": "List Tenant Shopify Integrations (Super Admin)",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{adminToken}}" }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/whitelabel/shopify/integrations?page=1&limit=20&search=&connection_status=&sync_status=",
+              "host": ["{{baseUrl}}"],
+              "path": ["admin", "whitelabel", "shopify", "integrations"],
+              "query": [
+                { "key": "page", "value": "1" },
+                { "key": "limit", "value": "20" },
+                { "key": "search", "value": "" },
+                { "key": "connection_status", "value": "" },
+                { "key": "sync_status", "value": "" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Get Tenant Shopify Integration Details (Super Admin)",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{adminToken}}" }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/whitelabel/shopify/integrations/{{tenantId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["admin", "whitelabel", "shopify", "integrations", "{{tenantId}}"]
+            }
+          }
+        },
+        {
+          "name": "List Tenant Shopify Integrations (/api/admin alias)",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{adminToken}}" }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/admin/shopify/integrations?page=1&limit=20",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "admin", "shopify", "integrations"],
+              "query": [
+                { "key": "page", "value": "1" },
+                { "key": "limit", "value": "20" }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "6. Onboarding With Optional Shopify Store",
+      "item": [
+        {
+          "name": "Register White-Label Business + Optional Shopify Connect",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"business_name\": \"Ujjawal Brand\",\n  \"subdomain\": \"ujjawalbrand\",\n  \"admin_name\": \"Ujjawal Owner\",\n  \"admin_email\": \"ujjawal.owner@example.com\",\n  \"password\": \"StrongPass@123\",\n  \"currency\": \"USD\",\n  \"shopify_shop_domain\": \"{{shopDomain}}\",\n  \"shopify_return_url\": \"{{returnUrl}}\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/platform/register",
+              "host": ["{{baseUrl}}"],
+              "path": ["platform", "register"]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
